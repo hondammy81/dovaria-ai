@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -103,6 +105,36 @@ DEFAULT_MODEL = os.environ.get("DOVARIA_MODEL", "gemini-3.5-flash-lite")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
+# Speed budget (Dec 22, 2026: /talk timed out at 120s running draft+critic+
+# revise on the free route, each call allowed 120s, no token cap).
+# Ordinary chat is ONE draft call. The critic pass runs only when the prompt
+# carries stakes where a wrong claim costs something: money, eligibility,
+# law, deadlines, research/comparison. Per-call timeouts are short and
+# max_tokens is capped, so worst case stays well under a minute and a slow
+# free route fails honestly instead of hanging.
+DRAFT_TIMEOUT_S = 45
+CRITIC_TIMEOUT_S = 20
+REVISE_TIMEOUT_S = 30
+DRAFT_MAX_TOKENS = 700
+CRITIC_MAX_TOKENS = 250
+REVISE_MAX_TOKENS = 700
+# If the draft already ate most of the budget, ship it rather than stacking
+# critic+revise on top and timing the person out.
+CRITIC_TIME_BUDGET_S = 50
+
+_CRITIC_TRIGGERS = re.compile(
+    r"\b(price|cost|pay|paid|salary|wage|money|budget|loan|debt|tax|invest|"
+    r"eligible|eligibility|visa|immigrat\w*|law|legal|contract|deadline|"
+    r"research|compare|comparison|versus|vs\.?|best|cheapest|rate|fee|"
+    r"apply|application|job|hire|hiring|deadline|when does|how much)\b",
+    re.IGNORECASE,
+)
+
+
+def needs_critic(prompt: str) -> bool:
+    """True when a wrong claim would cost the person something real."""
+    return bool(_CRITIC_TRIGGERS.search(prompt))
+
 
 @dataclass
 class BrainReply:
@@ -115,25 +147,32 @@ class BrainReply:
     history: list = field(default_factory=list)
 
 
-def _gemini_call(model: str, system: str, prompt: str, temperature: float) -> str:
+def _gemini_call(model: str, system: str, prompt: str, temperature: float,
+                 timeout: float = DRAFT_TIMEOUT_S,
+                 max_tokens: int = DRAFT_MAX_TOKENS) -> str:
     key = os.environ["GEMINI_API_KEY"]
     body = json.dumps({
         "system_instruction": {"parts": [{"text": system}]},
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": temperature},
+        "generationConfig": {"temperature": temperature,
+                             "maxOutputTokens": max_tokens},
     }).encode()
     req = urllib.request.Request(
         GEMINI_URL.format(model=model), data=body,
         headers={"x-goog-api-key": key, "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         payload = json.loads(resp.read())
     parts = payload["candidates"][0]["content"]["parts"]
     return "".join(p.get("text", "") for p in parts).strip()
 
 
-def _openrouter_call(system: str, prompt: str, temperature: float) -> str:
+def _openrouter_call(system: str, prompt: str, temperature: float,
+                     timeout: float = DRAFT_TIMEOUT_S,
+                     max_tokens: int = DRAFT_MAX_TOKENS) -> str:
     key = os.environ.get("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError("OPENROUTER_API_KEY is not set")
     body = json.dumps({
         "model": "openrouter/free",
         "messages": [
@@ -141,20 +180,23 @@ def _openrouter_call(system: str, prompt: str, temperature: float) -> str:
             {"role": "user", "content": prompt},
         ],
         "temperature": temperature,
+        "max_tokens": max_tokens,
     }).encode()
-    headers = {"Content-Type": "application/json"}
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
+    headers = {"Content-Type": "application/json",
+               "Authorization": f"Bearer {key}"}
     req = urllib.request.Request(OPENROUTER_URL, data=body, headers=headers)
-    if not key:
-        raise RuntimeError("OPENROUTER_API_KEY is not set")
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         payload = json.loads(resp.read())
-    return payload["choices"][0]["message"]["content"].strip()
+    content = payload["choices"][0]["message"].get("content") or ""
+    content = content.strip()
+    if not content:
+        raise RuntimeError("free route returned an empty answer")
+    return content
 
 
 def _call(model: str, system: str, prompt: str, temperature: float,
-          transport=None) -> tuple[str, str]:
+          transport=None, timeout: float = DRAFT_TIMEOUT_S,
+          max_tokens: int = DRAFT_MAX_TOKENS) -> tuple[str, str]:
     """One model call with free fallback. Returns (text, route)."""
     if model not in FREE_MODELS:
         raise PermissionError(
@@ -166,11 +208,13 @@ def _call(model: str, system: str, prompt: str, temperature: float,
     errors = []
     if model != "openrouter/free" and os.environ.get("GEMINI_API_KEY"):
         try:
-            return _gemini_call(model, system, prompt, temperature), "gemini"
+            return _gemini_call(model, system, prompt, temperature,
+                                timeout, max_tokens), "gemini"
         except Exception as exc:  # free tier refused, quota, network
             errors.append(f"gemini: {type(exc).__name__}")
     try:
-        return _openrouter_call(system, prompt, temperature), "openrouter"
+        return _openrouter_call(system, prompt, temperature,
+                                timeout, max_tokens), "openrouter"
     except Exception as exc:
         errors.append(f"openrouter: {type(exc).__name__}")
     raise RuntimeError("No free route answered. " + "; ".join(errors or ["no key connected"]))
@@ -201,11 +245,14 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
         context += memory.context_block(person_id)
     if history:
         lines = [f"{h['role']}: {h['text']}" for h in history[-12:]]
-        context = "Conversation so far:\n" + "\n".join(lines) + "\n\n"
+        context += "Conversation so far:\n" + "\n".join(lines) + "\n\n"
     full_prompt = context + prompt
 
+    started = time.monotonic()
     try:
-        draft, route = _call(model, SYSTEM_BRAIN, full_prompt, 0.3, transport)
+        draft, route = _call(model, SYSTEM_BRAIN, full_prompt, 0.3, transport,
+                             timeout=DRAFT_TIMEOUT_S,
+                             max_tokens=DRAFT_MAX_TOKENS)
     except (RuntimeError, PermissionError) as exc:
         text = (
             "Offline mode: no free model route answered, so I will not fake "
@@ -216,11 +263,16 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
                                              {"role": "assistant", "text": text}])
 
     text, revised = draft, False
-    if verify_pass and draft:
+    # Critic only where stakes justify the extra calls, and only if the
+    # draft came back fast enough that the person is not left hanging.
+    elapsed = time.monotonic() - started
+    if (verify_pass and draft and needs_critic(prompt)
+            and elapsed < CRITIC_TIME_BUDGET_S):
         try:
             notes, _ = _call(model, CRITIC_BRAIN,
                              f"User prompt:\n{prompt}\n\nDraft:\n{draft}",
-                             0.1, transport)
+                             0.1, transport, timeout=CRITIC_TIMEOUT_S,
+                             max_tokens=CRITIC_MAX_TOKENS)
         except Exception:
             notes = "PASS"  # critic unavailable: ship draft, never block on it
         if notes.strip() and notes.strip() != "PASS":
@@ -228,7 +280,8 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
                 fixed, _ = _call(
                     model, REVISE_BRAIN,
                     f"User prompt:\n{prompt}\n\nDraft:\n{draft}\n\nCritique:\n{notes}",
-                    0.2, transport)
+                    0.2, transport, timeout=REVISE_TIMEOUT_S,
+                    max_tokens=REVISE_MAX_TOKENS)
                 if fixed:
                     text, revised = fixed, True
             except Exception:
