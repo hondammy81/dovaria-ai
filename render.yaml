@@ -1,0 +1,15 @@
+# Dovaria AI on Render, free tier. No secrets in this file:
+# OPENROUTER_API_KEY is entered in the Render dashboard only.
+services:
+  - type: web
+    name: dovaria-ai
+    runtime: python
+    plan: free
+    buildCommand: "true"
+    startCommand: python3 app.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.4"
+      - key: OPENROUTER_API_KEY
+        sync: false
