@@ -19,8 +19,10 @@ With no key, returns an honest offline reply, never a fake answer.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -109,11 +111,31 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # yourself... name your first job" matched the old broad critic triggers
 # ("job"), so draft 45 + critic 20 + revise 30 could stack to 95s).
 # Hard overall deadline: ordinary chat answers or fails honestly inside
-# about 40s. The critic can never push past it: every call's timeout is
+# about 45s. The critic can never push past it: every call's timeout is
 # capped by the time remaining, revise runs only if real time remains,
-# otherwise the draft ships as-is.
-ANSWER_DEADLINE_S = 40
+# otherwise the draft ships as-is. The first OpenRouter attempt is capped
+# at 60% of the remaining budget so an empty/transient failure (the free
+# router sometimes lands on a reasoning model that returns no content)
+# still leaves room for one retry on a different free model.
+ANSWER_DEADLINE_S = 45
 DRAFT_TIMEOUT_S = 35
+# Retry route: a named non-reasoning free model (verified on OpenRouter's
+# public model list Dec 22, 2026). Zero-pay lock: only openrouter/free or
+# a model id ending in :free may ever run.
+OPENROUTER_RETRY_MODEL = "google/gemma-4-26b-a4b-it:free"
+RETRY_SYSTEM_BRAIN = (
+    "You are Dovaria AI, a sharp, loyal live agent. Answer the person "
+    "directly in plain full sentences. Separate verified fact, inference, "
+    "and unknown where it matters. Never invent facts, prices, or dates. "
+    "No flattery, no lecturing."
+)
+log = logging.getLogger("dovaria.brain")
+if not log.handlers:
+    _handler = logging.StreamHandler(sys.stderr)
+    _handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
 CRITIC_TIMEOUT_S = 12
 REVISE_TIMEOUT_S = 20  # further capped by remaining deadline
 DRAFT_MAX_TOKENS = 600
@@ -171,14 +193,41 @@ def _gemini_call(model: str, system: str, prompt: str, temperature: float,
     return "".join(p.get("text", "") for p in parts).strip()
 
 
+class EmptyReplyError(RuntimeError):
+    """Free route answered with no usable content. Worth one retry."""
+
+
+class TransientRouteError(RuntimeError):
+    """Retryable route failure (429/5xx/network/malformed payload)."""
+
+
+def _is_free_openrouter_model(model: str) -> bool:
+    return model == "openrouter/free" or model.endswith(":free")
+
+
+def _content_text(content) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):  # some providers return content parts
+        parts = [p.get("text", "") for p in content if isinstance(p, dict)]
+        return "".join(parts).strip()
+    return ""
+
+
 def _openrouter_call(system: str, prompt: str, temperature: float,
                      timeout: float = DRAFT_TIMEOUT_S,
-                     max_tokens: int = DRAFT_MAX_TOKENS) -> str:
+                     max_tokens: int = DRAFT_MAX_TOKENS,
+                     model: str = "openrouter/free") -> str:
+    if not _is_free_openrouter_model(model):
+        raise PermissionError(
+            f"Model '{model}' is not a free route. "
+            "Dovaria AI runs free routes only."
+        )
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
     body = json.dumps({
-        "model": "openrouter/free",
+        "model": model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": prompt},
@@ -189,12 +238,44 @@ def _openrouter_call(system: str, prompt: str, temperature: float,
     headers = {"Content-Type": "application/json",
                "Authorization": f"Bearer {key}"}
     req = urllib.request.Request(OPENROUTER_URL, data=body, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        payload = json.loads(resp.read())
-    content = payload["choices"][0]["message"].get("content") or ""
-    content = content.strip()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        # Detail goes to logs only; the user sees the honest offline line.
+        log.warning("openrouter model=%s http_status=%s", model, exc.code)
+        if exc.code in (408, 429) or exc.code >= 500:
+            raise TransientRouteError(f"openrouter HTTP {exc.code}") from exc
+        raise
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        log.warning("openrouter model=%s network_error=%s",
+                    model, type(exc).__name__)
+        raise TransientRouteError(
+            f"openrouter network {type(exc).__name__}") from exc
+    except (ValueError, UnicodeDecodeError) as exc:
+        log.warning("openrouter model=%s malformed_json", model)
+        raise TransientRouteError("openrouter malformed payload") from exc
+    if isinstance(payload, dict) and payload.get("error"):
+        err = payload["error"] if isinstance(payload["error"], dict) else {}
+        code = err.get("code")
+        log.warning("openrouter model=%s payload_error_code=%s", model, code)
+        if code in (408, 429) or (isinstance(code, int) and code >= 500):
+            raise TransientRouteError(f"openrouter error {code}")
+        raise RuntimeError(f"openrouter error {code}")
+    try:
+        choice = payload["choices"][0]
+        content = _content_text(choice["message"].get("content"))
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        log.warning("openrouter model=%s unexpected_payload_shape", model)
+        raise TransientRouteError("openrouter unexpected payload") from exc
     if not content:
-        raise RuntimeError("free route returned an empty answer")
+        # Reasoning models on the free router can burn the token budget
+        # thinking and return empty content. Log the shape, retry elsewhere.
+        log.warning(
+            "openrouter model=%s empty_content served_model=%s "
+            "finish_reason=%s",
+            model, payload.get("model"), choice.get("finish_reason"))
+        raise EmptyReplyError("free route returned an empty answer")
     return content
 
 
@@ -236,11 +317,35 @@ def _call(model: str, system: str, prompt: str, temperature: float,
     if budget <= 1:
         raise RuntimeError("No free route answered within the time budget. "
                            + "; ".join(errors or ["deadline reached"]))
+    # First attempt gets 60% of the budget; the rest is held for one
+    # retry if the free router returns empty content or a transient
+    # error. A healthy first answer (the common case) is unaffected.
+    first_budget = max(8.0, budget * 0.6) if budget > 14 else budget
     try:
         return _openrouter_call(system, prompt, temperature,
-                                budget, max_tokens), "openrouter"
-    except Exception as exc:
+                                first_budget, max_tokens), "openrouter"
+    except (EmptyReplyError, TransientRouteError) as exc:
         errors.append(f"openrouter: {type(exc).__name__}")
+        log.warning("openrouter first attempt failed (%s); retrying once "
+                    "on %s with simplified prompt",
+                    type(exc).__name__, OPENROUTER_RETRY_MODEL)
+    except Exception as exc:  # auth/config errors: retrying cannot help
+        errors.append(f"openrouter: {type(exc).__name__}")
+        raise RuntimeError("No free route answered. " + "; ".join(errors)) from exc
+    retry_budget = remaining()
+    if retry_budget <= 2:
+        raise RuntimeError("No free route answered within the time budget. "
+                           + "; ".join(errors))
+    # Simplified prompt only for the main draft; critic/revise retries
+    # keep their own system instructions and just change model.
+    retry_system = RETRY_SYSTEM_BRAIN if system == SYSTEM_BRAIN else system
+    try:
+        return _openrouter_call(retry_system, prompt, temperature,
+                                retry_budget, max_tokens,
+                                model=OPENROUTER_RETRY_MODEL), "openrouter"
+    except Exception as exc:
+        errors.append(f"openrouter-retry: {type(exc).__name__}")
+        log.warning("openrouter retry failed (%s)", type(exc).__name__)
     raise RuntimeError("No free route answered. " + "; ".join(errors or ["no key connected"]))
 
 
