@@ -101,6 +101,70 @@ def test_stakes_prompt_gets_critic():
     assert len(t.calls) == 2  # draft + critic, PASS so no revise
 
 
+def _patch_openrouter(monkeypatch, outcomes):
+    import dovaria_ai.brain as brain
+    calls = []
+
+    def fake(system, prompt, temperature, timeout, max_tokens,
+             model="openrouter/free"):
+        calls.append({"system": system, "model": model, "timeout": timeout})
+        outcome = outcomes[len(calls) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-not-real")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(brain, "_openrouter_call", fake)
+    return calls
+
+
+def test_empty_reply_retries_once_on_free_model(monkeypatch):
+    import dovaria_ai.brain as brain
+    calls = _patch_openrouter(
+        monkeypatch,
+        [brain.EmptyReplyError("empty"), "I am Dovaria AI."])
+    r = ask_partner(
+        "Introduce yourself in one sentence and name your first job.")
+    assert r.text == "I am Dovaria AI."
+    assert r.route == "openrouter"
+    assert len(calls) == 2
+    assert calls[0]["model"] == "openrouter/free"
+    assert calls[1]["model"].endswith(":free")
+    assert calls[1]["model"] != calls[0]["model"]
+    # Retry uses the simplified system prompt, not the full charter.
+    assert calls[1]["system"] == brain.RETRY_SYSTEM_BRAIN
+    # First attempt is capped so the retry fits the overall deadline.
+    assert calls[0]["timeout"] < brain.ANSWER_DEADLINE_S
+
+
+def test_transient_error_retries_once(monkeypatch):
+    import dovaria_ai.brain as brain
+    calls = _patch_openrouter(
+        monkeypatch,
+        [brain.TransientRouteError("HTTP 429"), "Hello."])
+    r = ask_partner("Say hello.")
+    assert r.text == "Hello."
+    assert len(calls) == 2
+
+
+def test_auth_error_does_not_retry(monkeypatch):
+    import urllib.error
+    calls = _patch_openrouter(
+        monkeypatch,
+        [urllib.error.HTTPError("url", 401, "unauthorized", None, None)])
+    r = ask_partner("Say hello.")
+    assert r.route == "offline"
+    assert len(calls) == 1
+
+
+def test_paid_openrouter_model_refused():
+    import dovaria_ai.brain as brain
+    import pytest
+    with pytest.raises(PermissionError):
+        brain._openrouter_call("s", "p", 0.3, model="openai/gpt-5")
+
+
 def test_history_carried():
     t = fake_transport_factory()
     r1 = ask_partner("My name is Tboy", transport=t)
