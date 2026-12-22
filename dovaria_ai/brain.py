@@ -105,28 +105,32 @@ DEFAULT_MODEL = os.environ.get("DOVARIA_MODEL", "gemini-3.5-flash-lite")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-# Speed budget (Dec 22, 2026: /talk timed out at 120s running draft+critic+
-# revise on the free route, each call allowed 120s, no token cap).
-# Ordinary chat is ONE draft call. The critic pass runs only when the prompt
-# carries stakes where a wrong claim costs something: money, eligibility,
-# law, deadlines, research/comparison. Per-call timeouts are short and
-# max_tokens is capped, so worst case stays well under a minute and a slow
-# free route fails honestly instead of hanging.
-DRAFT_TIMEOUT_S = 45
-CRITIC_TIMEOUT_S = 20
-REVISE_TIMEOUT_S = 30
-DRAFT_MAX_TOKENS = 700
-CRITIC_MAX_TOKENS = 250
-REVISE_MAX_TOKENS = 700
-# If the draft already ate most of the budget, ship it rather than stacking
-# critic+revise on top and timing the person out.
-CRITIC_TIME_BUDGET_S = 50
+# Speed budget (Dec 22, 2026: /talk returned nothing in 90s. "Introduce
+# yourself... name your first job" matched the old broad critic triggers
+# ("job"), so draft 45 + critic 20 + revise 30 could stack to 95s).
+# Hard overall deadline: ordinary chat answers or fails honestly inside
+# about 40s. The critic can never push past it: every call's timeout is
+# capped by the time remaining, revise runs only if real time remains,
+# otherwise the draft ships as-is.
+ANSWER_DEADLINE_S = 40
+DRAFT_TIMEOUT_S = 35
+CRITIC_TIMEOUT_S = 12
+REVISE_TIMEOUT_S = 20  # further capped by remaining deadline
+DRAFT_MAX_TOKENS = 600
+CRITIC_MAX_TOKENS = 200
+REVISE_MAX_TOKENS = 600
+# Critic needs its 12s plus a margin; revise needs at least this much
+# left or the draft ships unrevised.
+CRITIC_MIN_REMAINING_S = 14
+REVISE_MIN_REMAINING_S = 8
 
+# Narrow stakes triggers only: a wrong claim here costs money, status, or
+# a deadline. Everyday words ("job", "best", "apply", "rate") deliberately
+# do NOT trigger: "name your first job" is ordinary chat, one draft call.
 _CRITIC_TRIGGERS = re.compile(
-    r"\b(price|cost|pay|paid|salary|wage|money|budget|loan|debt|tax|invest|"
-    r"eligible|eligibility|visa|immigrat\w*|law|legal|contract|deadline|"
-    r"research|compare|comparison|versus|vs\.?|best|cheapest|rate|fee|"
-    r"apply|application|job|hire|hiring|deadline|when does|how much)\b",
+    r"\b(price|cost|how much|salary|wage|loan|debt|tax|invest\w*|"
+    r"eligible|eligibility|visa|immigrat\w*|legal|contract|deadline|"
+    r"research|compare|comparison|versus|vs\.)\b",
     re.IGNORECASE,
 )
 
@@ -196,8 +200,13 @@ def _openrouter_call(system: str, prompt: str, temperature: float,
 
 def _call(model: str, system: str, prompt: str, temperature: float,
           transport=None, timeout: float = DRAFT_TIMEOUT_S,
-          max_tokens: int = DRAFT_MAX_TOKENS) -> tuple[str, str]:
-    """One model call with free fallback. Returns (text, route)."""
+          max_tokens: int = DRAFT_MAX_TOKENS,
+          deadline: float | None = None) -> tuple[str, str]:
+    """One model call with free fallback. Returns (text, route).
+
+    deadline is a time.monotonic() instant; no attempt may run past it,
+    so fallback stacking cannot exceed the overall answer budget.
+    """
     if model not in FREE_MODELS:
         raise PermissionError(
             f"Model '{model}' is not on the zero-pay allowlist. "
@@ -205,16 +214,31 @@ def _call(model: str, system: str, prompt: str, temperature: float,
         )
     if transport is not None:  # tests inject a fake transport
         return transport(model, system, prompt, temperature), "test"
+
+    def remaining() -> float:
+        if deadline is None:
+            return timeout
+        return min(timeout, deadline - time.monotonic())
+
     errors = []
     if model != "openrouter/free" and os.environ.get("GEMINI_API_KEY"):
-        try:
-            return _gemini_call(model, system, prompt, temperature,
-                                timeout, max_tokens), "gemini"
-        except Exception as exc:  # free tier refused, quota, network
-            errors.append(f"gemini: {type(exc).__name__}")
+        # Leave room for the OpenRouter fallback if Gemini stalls.
+        gemini_budget = remaining()
+        if os.environ.get("OPENROUTER_API_KEY"):
+            gemini_budget = min(gemini_budget, max(5.0, gemini_budget * 0.4))
+        if gemini_budget > 1:
+            try:
+                return _gemini_call(model, system, prompt, temperature,
+                                    gemini_budget, max_tokens), "gemini"
+            except Exception as exc:  # free tier refused, quota, network
+                errors.append(f"gemini: {type(exc).__name__}")
+    budget = remaining()
+    if budget <= 1:
+        raise RuntimeError("No free route answered within the time budget. "
+                           + "; ".join(errors or ["deadline reached"]))
     try:
         return _openrouter_call(system, prompt, temperature,
-                                timeout, max_tokens), "openrouter"
+                                budget, max_tokens), "openrouter"
     except Exception as exc:
         errors.append(f"openrouter: {type(exc).__name__}")
     raise RuntimeError("No free route answered. " + "; ".join(errors or ["no key connected"]))
@@ -249,10 +273,12 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
     full_prompt = context + prompt
 
     started = time.monotonic()
+    deadline = started + ANSWER_DEADLINE_S
     try:
         draft, route = _call(model, SYSTEM_BRAIN, full_prompt, 0.3, transport,
                              timeout=DRAFT_TIMEOUT_S,
-                             max_tokens=DRAFT_MAX_TOKENS)
+                             max_tokens=DRAFT_MAX_TOKENS,
+                             deadline=deadline)
     except (RuntimeError, PermissionError) as exc:
         text = (
             "Offline mode: no free model route answered, so I will not fake "
@@ -263,25 +289,29 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
                                              {"role": "assistant", "text": text}])
 
     text, revised = draft, False
-    # Critic only where stakes justify the extra calls, and only if the
-    # draft came back fast enough that the person is not left hanging.
-    elapsed = time.monotonic() - started
+    # Critic only where stakes justify it, and only if enough of the
+    # deadline remains. It can never push the answer past the deadline:
+    # its timeout is capped by remaining time, and revise runs only if
+    # real time remains after the critique, else the draft ships.
     if (verify_pass and draft and needs_critic(prompt)
-            and elapsed < CRITIC_TIME_BUDGET_S):
+            and deadline - time.monotonic() >= CRITIC_MIN_REMAINING_S):
         try:
             notes, _ = _call(model, CRITIC_BRAIN,
                              f"User prompt:\n{prompt}\n\nDraft:\n{draft}",
                              0.1, transport, timeout=CRITIC_TIMEOUT_S,
-                             max_tokens=CRITIC_MAX_TOKENS)
+                             max_tokens=CRITIC_MAX_TOKENS,
+                             deadline=deadline)
         except Exception:
             notes = "PASS"  # critic unavailable: ship draft, never block on it
-        if notes.strip() and notes.strip() != "PASS":
+        if (notes.strip() and notes.strip() != "PASS"
+                and deadline - time.monotonic() >= REVISE_MIN_REMAINING_S):
             try:
                 fixed, _ = _call(
                     model, REVISE_BRAIN,
                     f"User prompt:\n{prompt}\n\nDraft:\n{draft}\n\nCritique:\n{notes}",
                     0.2, transport, timeout=REVISE_TIMEOUT_S,
-                    max_tokens=REVISE_MAX_TOKENS)
+                    max_tokens=REVISE_MAX_TOKENS,
+                    deadline=deadline)
                 if fixed:
                     text, revised = fixed, True
             except Exception:

@@ -3,7 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] ))
 
-from dovaria_ai.brain import ask_partner
+from dovaria_ai.brain import ask_partner, needs_critic
 
 
 def fake_transport_factory(critique="PASS"):
@@ -57,6 +57,40 @@ def test_ordinary_chat_single_call():
     r = ask_partner("Introduce yourself in one sentence.", transport=t)
     assert r.text == "Draft answer."
     assert len(t.calls) == 1
+
+
+def test_introduce_first_job_is_ordinary_chat():
+    # Dec 22, 2026 hang: "job" triggered critic and calls stacked past 90s.
+    prompt = "Introduce yourself in one sentence and name your first job."
+    assert needs_critic(prompt) is False
+    t = fake_transport_factory("1) Unsupported claim.")
+    r = ask_partner(prompt, transport=t)
+    assert r.text == "Draft answer."
+    assert len(t.calls) == 1
+
+
+def test_critic_triggers_narrow():
+    assert needs_critic("Am I eligible for this visa?") is True
+    assert needs_critic("How much does it cost?") is True
+    assert needs_critic("What is the best job for me?") is False
+    assert needs_critic("Hello, who are you?") is False
+
+
+def test_slow_draft_ships_without_critic():
+    # Draft eats the deadline: critic must not stack on top.
+    import dovaria_ai.brain as brain
+    real_monotonic = brain.time.monotonic
+    clock = {"t": 1000.0}
+    brain.time.monotonic = lambda: clock["t"]
+    try:
+        def transport(model, system, prompt, temperature):
+            clock["t"] += 35  # draft consumed 35s of the 40s deadline
+            return "Draft answer."
+        r = ask_partner("Am I eligible for this visa?", transport=transport)
+        assert r.text == "Draft answer."
+        assert r.revised is False
+    finally:
+        brain.time.monotonic = real_monotonic
 
 
 def test_stakes_prompt_gets_critic():
