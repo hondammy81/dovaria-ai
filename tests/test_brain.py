@@ -51,6 +51,22 @@ def test_paid_model_refused():
     assert "allowlist" in r.text
 
 
+def test_ordinary_chat_single_call():
+    # Speed fix Dec 22, 2026: no critic stack on ordinary chat.
+    t = fake_transport_factory("1) Unsupported claim.")
+    r = ask_partner("Introduce yourself in one sentence.", transport=t)
+    assert r.text == "Draft answer."
+    assert len(t.calls) == 1
+
+
+def test_stakes_prompt_gets_critic():
+    t = fake_transport_factory("PASS")
+    r = ask_partner("Am I eligible for this visa and what does it cost?",
+                    transport=t)
+    assert r.text == "Draft answer."
+    assert len(t.calls) == 2  # draft + critic, PASS so no revise
+
+
 def test_history_carried():
     t = fake_transport_factory()
     r1 = ask_partner("My name is Tboy", transport=t)
