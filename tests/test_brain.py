@@ -113,6 +113,7 @@ def _patch_openrouter(monkeypatch, outcomes):
             raise outcome
         return outcome
 
+    brain._cooldown_until.clear(); brain._last_success.clear()
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-not-real")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr(brain, "_openrouter_call", fake)
@@ -204,3 +205,38 @@ def test_think_blocks_stripped():
     import dovaria_ai.brain as brain
     assert brain._content_text("<think>secret plan</think>Hello.") == "Hello."
     assert brain._content_text("plain") == "plain"
+
+
+def test_429_model_cooled_down_next_request(monkeypatch):
+    import dovaria_ai.brain as brain
+    brain._cooldown_until.clear(); brain._last_success.clear()
+    calls = _patch_openrouter(monkeypatch, [
+        brain.TransientRouteError("429", status=429), "First.",
+        "Second."])
+    assert ask_partner("Say hello.").text == "First."
+    assert ask_partner("Say hello again.").text == "Second."
+    # Cooled model skipped on second request; success model leads.
+    assert calls[2]["model"] == calls[1]["model"]
+    assert calls[2]["model"] != calls[0]["model"]
+    brain._cooldown_until.clear(); brain._last_success.clear()
+
+
+def test_reasoning_param_sent_and_400_fallback(monkeypatch):
+    import io, json, urllib.error
+    import dovaria_ai.brain as brain
+    bodies = []
+    def fake_urlopen(req, timeout=None):
+        bodies.append(json.loads(req.data))
+        if len(bodies) == 1:
+            raise urllib.error.HTTPError("u", 400, "bad param", None, None)
+        payload = {"choices": [{"message": {"content": "Hi."},
+                                "finish_reason": "stop"}],
+                   "model": "x:free"}
+        return io.BytesIO(json.dumps(payload).encode())
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(brain.urllib.request, "urlopen", fake_urlopen)
+    out = brain._openrouter_call("s", "p", 0.3, model="particle-ai/particle-1:free")
+    assert out == "Hi."
+    assert bodies[0]["reasoning"] == {"effort": "low", "exclude": True}
+    assert "reasoning" not in bodies[1]
+    assert bodies[0]["max_tokens"] >= 600
