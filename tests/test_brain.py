@@ -110,7 +110,7 @@ def _patch_openrouter(monkeypatch, outcomes):
         calls.append({"system": system, "model": model, "timeout": timeout})
         outcome = outcomes[sum(1 for c in calls
                                 if not c["model"].startswith(
-                                    ("pollinations:", "groq:"))) - 1]
+                                    ("pollinations:", "groq:", "kilo:", "ovh:"))) - 1]
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -139,7 +139,7 @@ def test_empty_reply_retries_once_on_free_model(monkeypatch):
         "Introduce yourself in one sentence and name your first job.")
     # Conserve quota: ONE OpenRouter attempt ordinary, then fallback.
     assert r.route == "offline"
-    assert len([c for c in calls if c["model"].endswith(":free")]) == 1
+    assert len([c for c in calls if c["model"] in brain.OPENROUTER_MODELS]) == 1
     assert calls[-1]["model"].startswith("pollinations:")
     # Ordinary chat uses the short system prompt, not the full charter.
     assert calls[0]["system"] == brain.SHORT_SYSTEM_BRAIN
@@ -155,18 +155,19 @@ def test_429_stops_openrouter_no_rotation(monkeypatch):
         [brain.TransientRouteError("HTTP 429", status=429), "Hello."])
     r = ask_partner("Say hello.")
     # 429 is account cap: never try another OR model.
-    assert len([c for c in calls if c["model"].endswith(":free")]) == 1
+    assert len([c for c in calls if c["model"] in brain.OPENROUTER_MODELS]) == 1
     assert r.route == "offline"
 
 
 def test_auth_error_does_not_retry(monkeypatch):
     import urllib.error
+    import dovaria_ai.brain as brain
     calls = _patch_openrouter(
         monkeypatch,
         [urllib.error.HTTPError("url", 401, "unauthorized", None, None)])
     r = ask_partner("Say hello.")
     assert r.route == "offline"
-    assert len([c for c in calls if c["model"].endswith(":free")]) == 1
+    assert len([c for c in calls if c["model"] in brain.OPENROUTER_MODELS]) == 1
 
 
 def test_paid_openrouter_model_refused():
@@ -184,14 +185,15 @@ def test_history_carried():
     assert r2.history[0]["text"] == "My name is Tboy"
 
 
-def test_stakes_max_two_openrouter_attempts(monkeypatch):
+def test_stakes_max_one_openrouter_attempt(monkeypatch):
     import dovaria_ai.brain as brain
     calls = _patch_openrouter(monkeypatch, [
         brain.EmptyReplyError("empty"), "Draft answer.", "PASS"])
     r = ask_partner("Am I eligible for this visa and what does it cost?")
-    assert r.text == "Draft answer."
-    # draft OR x2 max; critic gets no OR left, fallback fails, PASS ships
-    assert len([c for c in calls if c["model"].endswith(":free")]) == 2
+    # keyless40: ONE OpenRouter attempt even for stakes; fallbacks
+    # fail in this patch, so offline, never a second OR burn.
+    assert r.route == "offline"
+    assert len([c for c in calls if c["model"] in brain.OPENROUTER_MODELS]) == 1
 
 
 def test_offline_only_after_rotation_exhausted(monkeypatch):
@@ -201,8 +203,8 @@ def test_offline_only_after_rotation_exhausted(monkeypatch):
         [brain.EmptyReplyError("empty")] * len(brain.OPENROUTER_MODELS))
     r = ask_partner("Say hello.")
     assert r.route == "offline"
-    assert len([c for c in calls if c["model"].endswith(":free")]) == 1
-    assert len(calls) <= brain.MAX_ATTEMPTS_ORDINARY == 4
+    assert len([c for c in calls if c["model"] in brain.OPENROUTER_MODELS]) == 1
+    assert len(calls) <= brain.MAX_ATTEMPTS_ORDINARY == 5
 
 
 def test_think_blocks_stripped():
@@ -217,7 +219,7 @@ def test_429_model_cooled_down_next_request(monkeypatch):
         brain.TransientRouteError("429", status=429), "Second."])
     assert ask_partner("Say hello.").route == "offline"
     assert ask_partner("Say hello again.").text == "Second."
-    or_calls = [c for c in calls if c["model"].endswith(":free")]
+    or_calls = [c for c in calls if c["model"] in brain.OPENROUTER_MODELS]
     assert or_calls[1]["model"] != or_calls[0]["model"]
     brain._cooldown_until.clear(); brain._last_success.clear()
 
@@ -249,10 +251,12 @@ def test_pollinations_fallback_after_or_429(monkeypatch):
         assert url == brain.POLLINATIONS_URL and model == "openai-fast"
         assert key is None
         return "<think>plan</think>Hello from fallback."
-    monkeypatch.setattr(brain, "_compat_call", fake_compat)
-    # _compat_call itself strips think; here return pre-stripped shape
-    monkeypatch.setattr(brain, "_compat_call",
-                        lambda *a, **k: "Hello from fallback.")
+    def fake2(url, model, system, prompt, temperature, timeout,
+              max_tokens, key=None, label="compat"):
+        if label != "pollinations":
+            raise brain.TransientRouteError(label + " down")
+        return "Hello from fallback."
+    monkeypatch.setattr(brain, "_compat_call", fake2)
     r = ask_partner("Say hello.")
     assert r.text == "Hello from fallback."
     assert r.route == "pollinations"
@@ -305,9 +309,9 @@ def test_attempt_cap_across_draft_critic_revise(monkeypatch):
     calls = _patch_openrouter(monkeypatch, [
         brain.EmptyReplyError("e"), "Draft answer."])
     r = ask_partner("Am I eligible for this visa and what does it cost?")
-    assert r.text == "Draft answer."
-    assert len(calls) <= brain.MAX_ATTEMPTS_STAKES == 4
-    assert len([c for c in calls if c["model"].endswith(":free")]) <= 2
+    assert r.route == "offline"
+    assert len(calls) <= brain.MAX_ATTEMPTS_STAKES == 5
+    assert len([c for c in calls if c["model"] in brain.OPENROUTER_MODELS]) <= 1
 
 
 def test_budget_claim_math():
@@ -320,3 +324,61 @@ def test_budget_claim_math():
     b2 = brain._Budget(40, 4)
     b2.deadline = b2.started + 2  # remaining < 3: stop
     assert b2.claim("late") is None
+
+
+def test_kilo_keyless_before_ovh_and_pollinations(monkeypatch):
+    import dovaria_ai.brain as brain
+    _patch_openrouter(monkeypatch, [
+        brain.TransientRouteError("429", status=429)])
+    seen = []
+    def fake_compat(url, model, system, prompt, temperature, timeout,
+                    max_tokens, key=None, label="compat"):
+        seen.append((label, url, model, key, timeout))
+        if label == "kilo":
+            return "Kilo answer."
+        raise brain.TransientRouteError(label + " down")
+    monkeypatch.setattr(brain, "_compat_call", fake_compat)
+    r = ask_partner("Say hello.")
+    assert r.route == "kilo" and r.text == "Kilo answer."
+    assert seen[0][0] == "kilo" and seen[0][1] == brain.KILO_URL
+    assert seen[0][2] in brain.KILO_MODELS
+    assert seen[0][3] is None  # NO key sent to Kilo
+    assert seen[0][4] <= 12
+
+
+def test_fallback_order_groq_kilo_ovh_pollinations(monkeypatch):
+    import dovaria_ai.brain as brain
+    _patch_openrouter(monkeypatch, [
+        brain.TransientRouteError("429", status=429)])
+    monkeypatch.setenv("GROQ_API_KEY", "test-key-not-real")
+    seen = []
+    def fake_compat(url, model, system, prompt, temperature, timeout,
+                    max_tokens, key=None, label="compat"):
+        seen.append(label)
+        assert timeout <= 12
+        if label == "pollinations":
+            return "Last resort."
+        raise brain.TransientRouteError(label + " down")
+    monkeypatch.setattr(brain, "_compat_call", fake_compat)
+    r = ask_partner("Say hello.")
+    assert seen == ["groq", "kilo", "ovh", "pollinations"]
+    assert r.route == "pollinations"
+
+
+def test_ovh_anonymous_rotates_model(monkeypatch):
+    import dovaria_ai.brain as brain
+    _patch_openrouter(monkeypatch, [
+        brain.TransientRouteError("429", status=429)] * 2)
+    seen = []
+    def fake_compat(url, model, system, prompt, temperature, timeout,
+                    max_tokens, key=None, label="compat"):
+        if label == "ovh":
+            seen.append((url, model, key))
+            return "OVH answer."
+        raise brain.TransientRouteError(label + " down")
+    monkeypatch.setattr(brain, "_compat_call", fake_compat)
+    assert ask_partner("Say hello.").route == "ovh"
+    assert ask_partner("Say hello again.").route == "ovh"
+    assert seen[0][0] == brain.OVH_URL and seen[0][2] is None
+    assert seen[0][1] in brain.OVH_MODELS
+    assert seen[1][1] != seen[0][1]  # rotated per request
