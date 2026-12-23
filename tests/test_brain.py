@@ -106,7 +106,7 @@ def _patch_openrouter(monkeypatch, outcomes):
     calls = []
 
     def fake(system, prompt, temperature, timeout, max_tokens,
-             model="openrouter/free"):
+             model="openrouter/free", budget=None):
         calls.append({"system": system, "model": model, "timeout": timeout})
         outcome = outcomes[len(calls) - 1]
         if isinstance(outcome, Exception):
@@ -198,7 +198,8 @@ def test_offline_only_after_rotation_exhausted(monkeypatch):
         [brain.EmptyReplyError("empty")] * len(brain.OPENROUTER_MODELS))
     r = ask_partner("Say hello.")
     assert r.route == "offline"
-    assert len(calls) == len(brain.OPENROUTER_MODELS)
+    assert len(calls) == brain.MAX_ATTEMPTS_ORDINARY == 4
+    assert all(c["timeout"] <= 9 for c in calls)
 
 
 def test_think_blocks_stripped():
@@ -240,3 +241,42 @@ def test_reasoning_param_sent_and_400_fallback(monkeypatch):
     assert bodies[0]["reasoning"] == {"effort": "low", "exclude": True}
     assert "reasoning" not in bodies[1]
     assert bodies[0]["max_tokens"] >= 600
+
+
+def test_slow_transport_abandoned_at_deadline():
+    # Blocking call that ignores socket timeout: thread abandonment must
+    # still return honest offline inside the overall deadline.
+    import time as _time
+    def transport(model, system, prompt, temperature):
+        _time.sleep(3)
+        return "Too late."
+    started = _time.monotonic()
+    r = ask_partner("Say hello.", transport=transport, deadline_s=1.0)
+    elapsed = _time.monotonic() - started
+    assert r.route == "offline"
+    assert elapsed < 2.0
+
+
+def test_attempt_cap_across_draft_critic_revise(monkeypatch):
+    # Stakes: total attempts across all phases capped at 5, never a
+    # fresh rotation per phase.
+    import dovaria_ai.brain as brain
+    calls = _patch_openrouter(monkeypatch, [
+        brain.EmptyReplyError("e"), brain.EmptyReplyError("e"),
+        "Draft answer.", "1) Unsupported claim.",
+        brain.EmptyReplyError("e"), "Should never be reached."])
+    r = ask_partner("Am I eligible for this visa and what does it cost?")
+    assert r.text == "Draft answer."  # revise failed, draft ships
+    assert len(calls) == brain.MAX_ATTEMPTS_STAKES == 5
+    assert all(c["timeout"] <= 9 for c in calls)
+
+
+def test_budget_claim_math():
+    import dovaria_ai.brain as brain
+    b = brain._Budget(40, 4)
+    assert b.claim("m1") == 9
+    b.used = 4
+    assert b.claim("m5") is None
+    b2 = brain._Budget(40, 4)
+    b2.deadline = b2.started + 2  # remaining < 3: stop
+    assert b2.claim("late") is None
