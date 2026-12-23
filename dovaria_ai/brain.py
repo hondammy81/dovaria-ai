@@ -116,7 +116,7 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # GROQ_API_KEY is set, then Pollinations Classic (keyless, model
 # openai-fast, about 1 request/30s per IP, fallback only).
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 POLLINATIONS_URL = "https://text.pollinations.ai/openai"
 POLLINATIONS_MODEL = "openai-fast"
 # Keyless fallbacks verified live Dec 22, 2026 (parent search + live

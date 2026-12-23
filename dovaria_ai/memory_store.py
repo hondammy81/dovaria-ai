@@ -57,6 +57,29 @@ class MemoryStore:
         self.conn.commit()
         return cur.rowcount == 1
 
+    def delete(self, person_id: str, memory_id: int) -> bool:
+        cur = self.conn.execute(
+            "DELETE FROM memories WHERE id=? AND person_id=?",
+            (memory_id, person_id),
+        )
+        self.conn.commit()
+        return cur.rowcount == 1
+
+    def delete_all(self, person_id: str) -> int:
+        cur = self.conn.execute(
+            "DELETE FROM memories WHERE person_id=?", (person_id,))
+        self.conn.commit()
+        return cur.rowcount
+
+    def export(self, person_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT id, kind, text, created_at, closed FROM memories
+               WHERE person_id=? ORDER BY id""",
+            (person_id,),
+        ).fetchall()
+        return [{"id": r[0], "kind": r[1], "text": r[2],
+                 "created_at": r[3], "closed": bool(r[4])} for r in rows]
+
     def context_block(self, person_id: str) -> str:
         items = self.recall(person_id)
         if not items:

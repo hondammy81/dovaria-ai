@@ -31,26 +31,55 @@ class TaskStore:
                )"""
         )
         self.conn.commit()
+        # kind separates tasks from goals; added after first release.
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(tasks)")}
+        if "kind" not in cols:
+            self.conn.execute(
+                "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'")
+            self.conn.commit()
 
     def add(self, person_id: str, title: str, detail: str = "",
-            due_at: float | None = None) -> int:
+            due_at: float | None = None, kind: str = "task") -> int:
+        if kind not in ("task", "goal"):
+            raise ValueError("kind must be task or goal")
         cur = self.conn.execute(
-            "INSERT INTO tasks (person_id,title,detail,due_at,created_at) VALUES (?,?,?,?,?)",
-            (person_id, title.strip(), detail.strip(), due_at, time.time()),
+            "INSERT INTO tasks (person_id,title,detail,due_at,created_at,kind) VALUES (?,?,?,?,?,?)",
+            (person_id, title.strip(), detail.strip(), due_at, time.time(), kind),
         )
         self.conn.commit()
         return int(cur.lastrowid)
+
+    def list_all(self, person_id: str, kind: str | None = None) -> list[dict]:
+        sql = ("SELECT id,title,detail,due_at,status,proof,kind,created_at "
+               "FROM tasks WHERE person_id=?")
+        args: list = [person_id]
+        if kind:
+            sql += " AND kind=?"
+            args.append(kind)
+        sql += " ORDER BY status='open' DESC, due_at IS NULL, due_at, id"
+        rows = self.conn.execute(sql, args).fetchall()
+        return [{"id": r[0], "title": r[1], "detail": r[2], "due_at": r[3],
+                 "status": r[4], "proof": r[5], "kind": r[6],
+                 "created_at": r[7]} for r in rows]
+
+    def delete(self, person_id: str, task_id: int) -> bool:
+        cur = self.conn.execute(
+            "DELETE FROM tasks WHERE id=? AND person_id=?",
+            (task_id, person_id))
+        self.conn.commit()
+        return cur.rowcount == 1
 
     def remind_in(self, person_id: str, title: str, seconds: float) -> int:
         return self.add(person_id, title, due_at=time.time() + seconds)
 
     def open_tasks(self, person_id: str) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT id,title,detail,due_at FROM tasks
+            """SELECT id,title,detail,due_at,kind FROM tasks
                WHERE person_id=? AND status='open' ORDER BY due_at IS NULL, due_at, id""",
             (person_id,),
         ).fetchall()
-        return [{"id": r[0], "title": r[1], "detail": r[2], "due_at": r[3]} for r in rows]
+        return [{"id": r[0], "title": r[1], "detail": r[2], "due_at": r[3],
+                 "kind": r[4]} for r in rows]
 
     def due_reminders(self, person_id: str, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now

@@ -1,10 +1,46 @@
 # Dovaria AI
 
 A live agent with its own face: clean chat first, side navigation
-(Search, Chat, Feed, Ideas, Goals), voice in and spoken replies,
-per-person memory, tasks and reminders underneath, and hard gates on
-send, submit, pay, account, and deploy. Free routes only. It stands
-alone: no platform banner, no third-party branding.
+(Search, Chat, Feed, Ideas, Goals, Memory, Abilities), voice in and
+spoken replies, per-person memory, tasks and reminders underneath,
+and hard gates on send, submit, pay, account, and deploy. Free routes
+only. It stands alone: no platform banner, no third-party branding.
+
+## Tools (build all1, Dec 22, 2026)
+
+Structured tool routing runs before the model:
+
+- Image generation: "draw ..." / "generate an image of ..." via the
+  Pollinations Classic free route (keyless, one image per 45 seconds
+  per network, 768x768 area cap, small logo on free images; the prompt
+  is sent to Pollinations). Shown in chat with a download link.
+- Web search: "search for ..." via DuckDuckGo Lite with a Brave
+  fallback, results with source links. "read <link>" fetches a public
+  page through an SSRF guard (public addresses only, redirects
+  re-validated, size and time capped) and summarizes with the source.
+- File upload (attach button, 4 MB max): images go to vision when
+  `GROQ_API_KEY` is set (Groq free preview model `qwen/qwen3.8-27b`,
+  env `GROQ_VISION_MODEL` overrides); txt/md/csv/json/code files are
+  read, CSVs summarized locally. Other types are refused plainly.
+- Documents: "make a pdf called Notes: ..." creates downloadable
+  txt, md, CSV, HTML (escaped), or PDF. Links expire in about an hour.
+- Calculator and data: "calculate 17+25" (safe AST arithmetic, no code
+  execution), "stats: 10, 20, 30", word count, JSON check, SHA-256.
+- Tasks and goals: "add task:", "add goal:", "complete task N: proof",
+  "kill task N: reason", Goals view. Reminders surface in app and
+  chat when due; phone push is not wired yet.
+- Memory controls: Memory view, "what do you remember", "forget N",
+  export JSON (`/api/memory/export`). Per person, isolated.
+- Abilities view and `/api/capabilities`: live now vs needs the
+  person's account or a decision vs not built. Extension interfaces
+  for connectors, background jobs, and push exist in
+  `dovaria_ai/capabilities.py`; empty means not connected, never faked.
+- Streaming: `POST /talk/stream` delivers server-sent events (status,
+  reply chunks, done). Free model routes do not token-stream, so
+  chunks carry the finished reply.
+- Safety: write endpoints rate limited per IP, body and message size
+  capped, artifact downloads tokened, security headers set. No
+  arbitrary shell or code execution, ever, on this public endpoint.
 
 ## How it thinks
 
