@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import re
 import sys
 import time
@@ -128,14 +129,39 @@ DRAFT_TIMEOUT_S = 35
 # burn the token budget thinking and return empty content, or stall.
 # Live diag Dec 22 evening: 10/12 ordinary prompts answered, failures
 # took 13s and 37s. Short per-attempt caps + fall-through fix that.
+# Logs Dec 22 evening (rotation45, 8/12): 18/25 failed attempts were
+# HTTP 429 on glm/gemma free, 7 empty_content finish_reason=length on
+# liquid/nemotron/router (reasoning eating max_tokens). Fixes below:
+# reasoning effort low + exclude, bigger max_tokens, per-model 429
+# cooldown across requests, success-ordered rotation, wider free list
+# (particle/flint/intellect verified live on public /models Dec 22).
 OPENROUTER_MODELS = (
+    "particle-ai/particle-1:free",
+    "recursive/flint-v1.1:free",
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
     "z-ai/glm-5.3:free",
     "liquid/lfm-3-1.7b:free",
+    "prime-intellect/intellect-4:free",
     "openrouter/free",
 )
+RATE_LIMIT_COOLDOWN_S = 60
+EMPTY_COOLDOWN_S = 30
+_cooldown_until: dict[str, float] = {}
+_last_success: dict[str, float] = {}
+
+
+def _ordered_models(now: float | None = None) -> list[str]:
+    """Skip cooled-down models; recent successes first, base order ties."""
+    now = time.monotonic() if now is None else now
+    live = [m for m in OPENROUTER_MODELS
+            if _cooldown_until.get(m, 0) <= now]
+    if not live:  # all cooling: soonest-available first, still try
+        live = sorted(OPENROUTER_MODELS,
+                      key=lambda m: _cooldown_until.get(m, 0))
+    base = {m: i for i, m in enumerate(OPENROUTER_MODELS)}
+    return sorted(live, key=lambda m: (-_last_success.get(m, 0), base[m]))
 OPENROUTER_RETRY_MODEL = OPENROUTER_MODELS[1]
 ATTEMPT_TIMEOUT_S = 11
 SHORT_SYSTEM_BRAIN = (
@@ -156,9 +182,9 @@ if not log.handlers:
     log.propagate = False
 CRITIC_TIMEOUT_S = 12
 REVISE_TIMEOUT_S = 20  # further capped by remaining deadline
-DRAFT_MAX_TOKENS = 600
-CRITIC_MAX_TOKENS = 200
-REVISE_MAX_TOKENS = 600
+DRAFT_MAX_TOKENS = 1200
+CRITIC_MAX_TOKENS = 500
+REVISE_MAX_TOKENS = 1200
 # Critic needs its 12s plus a margin; revise needs at least this much
 # left or the draft ships unrevised.
 CRITIC_MIN_REMAINING_S = 14
@@ -218,6 +244,10 @@ class EmptyReplyError(RuntimeError):
 class TransientRouteError(RuntimeError):
     """Retryable route failure (429/5xx/network/malformed payload)."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
 
 def _is_free_openrouter_model(model: str) -> bool:
     return model == "openrouter/free" or model.endswith(":free")
@@ -250,26 +280,45 @@ def _openrouter_call(system: str, prompt: str, temperature: float,
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
-    body = json.dumps({
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
-        ],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }).encode()
-    headers = {"Content-Type": "application/json",
-               "Authorization": f"Bearer {key}"}
-    req = urllib.request.Request(OPENROUTER_URL, data=body, headers=headers)
-    try:
+    # Reasoning control (OpenRouter unified param, verified in docs
+    # Dec 22, 2026): effort low stops reasoning eating max_tokens and
+    # returning empty content finish_reason=length; exclude keeps any
+    # reasoning out of the reply. Some providers reject the param with
+    # 400: retry once without it rather than losing the model.
+    def _post(with_reasoning: bool):
+        payload_body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if with_reasoning:
+            payload_body["reasoning"] = {"effort": "low", "exclude": True}
+        req = urllib.request.Request(
+            OPENROUTER_URL, data=json.dumps(payload_body).encode(),
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {key}"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read())
+            return json.loads(resp.read())
+
+    try:
+        try:
+            payload = _post(True)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400:
+                raise
+            log.warning("openrouter model=%s reasoning_param_rejected_400; "
+                        "retrying without", model)
+            payload = _post(False)
     except urllib.error.HTTPError as exc:
         # Detail goes to logs only; the user sees the honest offline line.
         log.warning("openrouter model=%s http_status=%s", model, exc.code)
         if exc.code in (408, 429) or exc.code >= 500:
-            raise TransientRouteError(f"openrouter HTTP {exc.code}") from exc
+            raise TransientRouteError(f"openrouter HTTP {exc.code}",
+                                      status=exc.code) from exc
         raise
     except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
         log.warning("openrouter model=%s network_error=%s",
@@ -284,7 +333,7 @@ def _openrouter_call(system: str, prompt: str, temperature: float,
         code = err.get("code")
         log.warning("openrouter model=%s payload_error_code=%s", model, code)
         if code in (408, 429) or (isinstance(code, int) and code >= 500):
-            raise TransientRouteError(f"openrouter error {code}")
+            raise TransientRouteError(f"openrouter error {code}", status=code if isinstance(code,int) else None)
         raise RuntimeError(f"openrouter error {code}")
     try:
         choice = payload["choices"][0]
@@ -346,22 +395,37 @@ def _call(model: str, system: str, prompt: str, temperature: float,
     # every model (or the deadline) produces offline. Auth/config
     # errors stop immediately: rotating cannot fix a bad key.
     draft_system = system
-    for idx, or_model in enumerate(OPENROUTER_MODELS):
+    rotation = _ordered_models()
+    for idx, or_model in enumerate(rotation):
         budget = remaining()
         if budget <= 2:
             break
-        attempts_left = len(OPENROUTER_MODELS) - idx
+        attempts_left = len(rotation) - idx
         attempt_budget = min(ATTEMPT_TIMEOUT_S, timeout, budget)
         if attempts_left > 1:
             # Keep at least ~6s for each later attempt.
             attempt_budget = min(attempt_budget,
                                  max(6.0, budget - 6.0 * (attempts_left - 1)))
         try:
-            return _openrouter_call(draft_system, prompt, temperature,
-                                    attempt_budget, max_tokens,
-                                    model=or_model), "openrouter"
+            answer = _openrouter_call(draft_system, prompt, temperature,
+                                      attempt_budget, max_tokens,
+                                      model=or_model)
+            _last_success[or_model] = time.monotonic()
+            _cooldown_until.pop(or_model, None)
+            return answer, "openrouter"
         except (EmptyReplyError, TransientRouteError) as exc:
             errors.append(f"{or_model}: {type(exc).__name__}")
+            # Cooldown across requests: do not hammer a 429 model again
+            # on the next message; empty-length models rest briefly too.
+            if getattr(exc, "status", None) == 429:
+                _cooldown_until[or_model] = (time.monotonic()
+                                             + RATE_LIMIT_COOLDOWN_S)
+                pause = random.uniform(0.2, 0.6)
+                if remaining() > pause + 4:
+                    time.sleep(pause)
+            elif isinstance(exc, EmptyReplyError):
+                _cooldown_until[or_model] = (time.monotonic()
+                                             + EMPTY_COOLDOWN_S)
             log.warning("openrouter %s failed (%s); falling through",
                         or_model, type(exc).__name__)
             continue
@@ -390,13 +454,15 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
                           history=history + [{"role": "user", "text": prompt},
                                              {"role": "assistant", "text": text}])
 
+    # Trim prompt size: reasoning + long context ate max_tokens.
     context = ""
     from .playbooks import playbooks_for
-    context += playbooks_for(prompt)
+    context += playbooks_for(prompt)[:1500]
     if memory is not None and person_id:
-        context += memory.context_block(person_id)
+        context += memory.context_block(person_id)[:2000]
     if history:
-        lines = [f"{h['role']}: {h['text']}" for h in history[-12:]]
+        lines = [f"{h['role']}: {str(h['text'])[:500]}"
+                 for h in history[-6:]]
         context += "Conversation so far:\n" + "\n".join(lines) + "\n\n"
     full_prompt = context + prompt
 
