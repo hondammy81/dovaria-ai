@@ -23,7 +23,7 @@ from .capabilities import EXTENSIONS, capability_report
 from .documents import get_artifact
 
 AGENT = DovariaAI()
-BUILD = "all2"
+BUILD = "all3"
 MAX_BODY = 6_000_000
 _RATE: dict[str, list[float]] = {}
 _RATE_LOCK = threading.Lock()

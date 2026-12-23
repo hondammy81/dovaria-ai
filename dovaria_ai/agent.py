@@ -22,7 +22,8 @@ from .memory_store import MemoryStore
 from .tasks import TaskStore
 from .tools import (calculate, csv_summary, format_number, json_check,
                     number_stats, sha256_of, word_count)
-from .webtools import UnsafeURLError, read_page, web_search
+from .webtools import (SearchQualityError, UnsafeURLError, read_page,
+                       web_search)
 
 _REMIND_RE = re.compile(r"\bremind me (?:in (\d+) (minute|hour|day)s? )?to (.+)", re.I)
 _REMEMBER_RE = re.compile(r"\bremember (?:that )?(.+)", re.I)
@@ -282,15 +283,22 @@ class DovariaAI:
     def _search(self, person_id, msg, query):
         try:
             results = web_search(query)
+        except SearchQualityError as exc:
+            return self._reply(person_id, msg, f"I searched, but {exc}",
+                               route="search")
         except UnsafeURLError as exc:
             return self._reply(person_id, msg, f"Search failed: {exc}",
                                route="search")
         if not results:
             return self._reply(person_id, msg,
-                               f"No results found for: {query}", route="search")
+                               f"No relevant results found for: {query}",
+                               route="search")
         lines = [f"Search results for: {query}"]
         for i, r in enumerate(results, 1):
-            lines.append(f"{i}. {r['title']}\n   {r['url']}"
+            sources = ", ".join(r.get("sources") or [r.get("source", "")])
+            lines.append(f"{i}. {r['title']}"
+                         + (f" [{sources}]" if sources else "")
+                         + f"\n   {r['url']}"
                          + (f"\n   {r['snippet']}" if r["snippet"] else ""))
         lines.append("Say 'read <link>' and I will open one.")
         return self._reply(person_id, msg, "\n".join(lines), route="search",

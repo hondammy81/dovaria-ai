@@ -6,7 +6,7 @@ spoken replies, per-person memory, tasks and reminders underneath,
 and hard gates on send, submit, pay, account, and deploy. Free routes
 only. It stands alone: no platform banner, no third-party branding.
 
-## Tools (build all2, Dec 22, 2026)
+## Tools (build all3, Dec 22, 2026)
 
 Structured tool routing runs before the model:
 
@@ -14,10 +14,17 @@ Structured tool routing runs before the model:
   Pollinations Classic free route (keyless, one image per 45 seconds
   per network, 768x768 area cap, small logo on free images; the prompt
   is sent to Pollinations). Shown in chat with a download link.
-- Web search: "search for ..." via Bing HTML, Marginalia public
-  JSON, DuckDuckGo Lite, then Brave, in that order for shared-IP
-  reliability; no key, results with source links. Failure names
-  every route only after all four fail. "read <link>" fetches a public
+- Web search: "search for ..." via Brave and DuckDuckGo Lite first,
+  merged in parallel with en-US/US locale parameters; Bing HTML and
+  Marginalia public JSON fill gaps when the preferred routes are
+  rate-limited or return too little. Every candidate is
+  relevance-scored on title, snippet, and URL against the query
+  terms, duplicates across routes are merged, and clearly irrelevant
+  results are dropped. Fewer than two relevant results triggers one
+  exact quoted-phrase retry on the routes that answered. If only
+  low-relevance pages come back, it says so instead of presenting
+  junk as matches. No key; results carry source links and the routes
+  that found them. "read <link>" fetches a public
   page through an SSRF guard (public addresses only, redirects
   re-validated, size and time capped) and summarizes with the source.
 - File upload (attach button, 4 MB max): images go to vision via

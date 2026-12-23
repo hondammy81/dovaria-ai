@@ -24,7 +24,7 @@ def capability_report() -> dict:
          "and synthesis, no key"},
         {"name": "Image generation", "detail": "Pollinations free route; "
          "prompt is sent to Pollinations"},
-        {"name": "Web search", "detail": "Bing, Marginalia, DuckDuckGo, and Brave free routes in that order, results with links"},
+        {"name": "Web search", "detail": "Brave and DuckDuckGo preferred and merged, Bing and Marginalia fill gaps; results relevance-filtered, exact-phrase retry, junk refused"},
         {"name": "Read public pages", "detail": "SSRF-guarded fetch, "
          "text extraction, source link kept"},
         {"name": "File upload", "detail": "Text, markdown, CSV, JSON read "

@@ -168,6 +168,130 @@ def test_marginalia_parser():
     assert parse_marginalia_payload({"nope": []}) == []
 
 
+def test_relevance_filtering_drops_reported_junk():
+    from dovaria_ai.webtools import _is_relevant, relevance_score
+    query = "Wayne County Community College District"
+    junk = {"title": "Wayne County TV",
+            "url": "https://waynecountytv.example/",
+            "snippet": "Local television for Wayne County."}
+    real = {"title": "WCCCD - Wayne County Community College District",
+            "url": "https://www.wcccd.edu/", "snippet": "Official site"}
+    assert not _is_relevant(query, junk)
+    assert _is_relevant(query, real)
+    assert relevance_score(query, real) > relevance_score(query, junk)
+    assert not _is_relevant("Dovaria AI", {
+        "title": "Harbor Freight Tools",
+        "url": "https://www.harborfreight.com/",
+        "snippet": "Tools, coupons, and store hours"})
+    assert _is_relevant("Dovaria AI", {
+        "title": "Dovaria AI", "url": "https://dovaria-ai.onrender.com/",
+        "snippet": "A live agent"})
+    # One distinctive term carries a generic second word; one common
+    # place name does not carry a missing subject.
+    assert _is_relevant("Dovaria AI", {
+        "title": "Dovaria", "url": "https://example.com/", "snippet": ""})
+    assert not _is_relevant("pizza Detroit", {
+        "title": "Detroit travel guide",
+        "url": "https://example.com/detroit", "snippet": "Visit Detroit"})
+
+
+def test_web_search_merges_preferred_and_filters_fallback(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    calls = []
+
+    def engine(name, results):
+        def run(query, limit):
+            calls.append((name, query))
+            return results
+        return run
+
+    monkeypatch.setattr(webtools, "_brave_search", engine("Brave", [
+        {"title": "Wayne County Community College District",
+         "url": "https://www.wcccd.edu/", "snippet": "Official college site"},
+        {"title": "Harbor Freight", "url": "https://harborfreight.example/",
+         "snippet": "Tools"},
+    ]))
+    monkeypatch.setattr(webtools, "_ddg_search", engine("DuckDuckGo", [
+        {"title": "WCCCD admissions",
+         "url": "https://www.wcccd.edu/admissions",
+         "snippet": "Wayne County Community College District admissions"},
+    ]))
+    monkeypatch.setattr(webtools, "_bing_search", engine("Bing", [
+        {"title": "Wayne County TV", "url": "https://waynetv.example/",
+         "snippet": "Wayne County television"},
+        {"title": "Wayne County Community College District catalog",
+         "url": "https://catalog.wcccd.edu/", "snippet": "Courses"},
+    ]))
+    monkeypatch.setattr(webtools, "_marginalia_search",
+                        engine("Marginalia", []))
+    results = webtools.web_search(
+        "Wayne County Community College District", limit=3)
+    titles = [r["title"] for r in results]
+    assert "Harbor Freight" not in titles
+    assert "Wayne County TV" not in titles
+    assert titles[0] == "Wayne County Community College District"
+    assert len(results) == 3
+    assert {name for name, _ in calls} == {
+        "Brave", "DuckDuckGo", "Bing", "Marginalia"}
+
+
+def test_web_search_quoted_retry_and_honest_low_relevance(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    seen = []
+
+    def brave(query, limit):
+        seen.append(("Brave", query))
+        if query.startswith('"'):
+            return [{"title": "Dovaria AI",
+                     "url": "https://dovaria-ai.onrender.com/",
+                     "snippet": "Dovaria AI live agent"}]
+        return [{"title": "Harbor Freight",
+                 "url": "https://www.harborfreight.com/",
+                 "snippet": "Tools and coupons"}]
+
+    def empty(name):
+        def run(query, limit):
+            seen.append((name, query))
+            return []
+        return run
+
+    monkeypatch.setattr(webtools, "_brave_search", brave)
+    monkeypatch.setattr(webtools, "_ddg_search", empty("DuckDuckGo"))
+    monkeypatch.setattr(webtools, "_bing_search", empty("Bing"))
+    monkeypatch.setattr(webtools, "_marginalia_search", empty("Marginalia"))
+    results = webtools.web_search("Dovaria AI")
+    assert results[0]["url"] == "https://dovaria-ai.onrender.com/"
+    assert ("Brave", '"Dovaria AI"') in seen
+
+    # Quoted retry still junk: refuse it honestly, never present it.
+    monkeypatch.setattr(webtools, "_brave_search", lambda q, limit: [
+        {"title": "Harbor Freight", "url": "https://harborfreight.example/",
+         "snippet": "Tools"}])
+    try:
+        webtools.web_search("Dovaria AI")
+        raise AssertionError("low-relevance junk should be refused")
+    except webtools.SearchQualityError as exc:
+        assert "low-relevance" in str(exc)
+        assert "not presenting them as matches" in str(exc)
+
+
+def test_web_search_locale_params(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    urls = []
+
+    def fake_fetch(url, **kwargs):
+        urls.append(url)
+        return url, b"", "text/html"
+
+    monkeypatch.setattr(webtools, "fetch_public", fake_fetch)
+    webtools._brave_search("Dovaria AI", 6)
+    webtools._ddg_search("Dovaria AI", 6)
+    webtools._bing_search("Dovaria AI", 6)
+    assert "country=US" in urls[0] and "ui_lang=en-US" in urls[0]
+    assert "kl=us-en" in urls[1]
+    assert "cc=US" in urls[2] and "mkt=en-US" in urls[2]
+
+
 def test_web_search_fallback_order_and_honest_failure(monkeypatch):
     import dovaria_ai.webtools as webtools
     calls = []
@@ -178,26 +302,26 @@ def test_web_search_fallback_order_and_honest_failure(monkeypatch):
             raise webtools.UnsafeURLError("x", status=status)
         return engine
 
-    monkeypatch.setattr(webtools, "_bing_search", fail(429))
-    monkeypatch.setattr(webtools, "_marginalia_search",
-                        lambda q, limit: [{"title": "T", "url": "https://e.example/",
-                                           "snippet": ""}])
-    monkeypatch.setattr(webtools, "_ddg_search", fail(403))
     monkeypatch.setattr(webtools, "_brave_search", fail(429))
-    assert webtools.web_search("Dovaria AI")[0]["title"] == "T"
-    assert calls == [429]
+    monkeypatch.setattr(webtools, "_ddg_search", fail(403))
+    monkeypatch.setattr(webtools, "_bing_search", fail(503))
+    monkeypatch.setattr(webtools, "_marginalia_search",
+                        lambda q, limit: [{
+                            "title": "Dovaria AI",
+                            "url": "https://dovaria-ai.onrender.com/",
+                            "snippet": "Live agent"}])
+    assert webtools.web_search("Dovaria AI")[0]["title"] == "Dovaria AI"
+    assert sorted(calls) == [403, 429, 503]
 
-    monkeypatch.setattr(webtools, "_marginalia_search", fail(503))
+    monkeypatch.setattr(webtools, "_marginalia_search", fail(502))
     try:
         webtools.web_search("Dovaria AI")
         raise AssertionError("search should fail after all routes")
     except webtools.UnsafeURLError as exc:
         message = str(exc)
-        for part in ("Bing HTTP 429", "Marginalia HTTP 503",
-                     "DuckDuckGo HTTP 403", "Brave HTTP 429"):
+        for part in ("Brave HTTP 429", "DuckDuckGo HTTP 403",
+                     "Bing HTTP 503", "Marginalia HTTP 502"):
             assert part in message
-
-
 def test_vision_groq_403_falls_back_to_openrouter_free(monkeypatch):
     import io
     import json

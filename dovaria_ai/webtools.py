@@ -1,11 +1,14 @@
 """Web search and safe public page reading for Dovaria AI.
 
-Search is keyless and multi-route. Bing HTML and Marginalia's public
-JSON endpoint run before DuckDuckGo Lite and Brave because the latter
-two rate-limited Render's shared address on Dec 22, 2026.
-Page reading is SSRF-guarded: http/https only, every resolved address
-must be public, redirects are re-validated hop by hop, response size
-and time are capped, and only text-like content is returned.
+Search is keyless and multi-route. Brave and DuckDuckGo Lite are tried
+first and merged when they answer; Bing HTML and Marginalia's public
+JSON endpoint fill gaps when the preferred routes are rate-limited or
+return too little. Every candidate is relevance-scored against the
+query before it is shown, so a route returning unrelated pages cannot
+fill the answer with junk. Page reading is SSRF-guarded: http/https
+only, every resolved address must be public, redirects are
+re-validated hop by hop, response size and time are capped, and only
+text-like content is returned.
 """
 from __future__ import annotations
 
@@ -13,11 +16,14 @@ import base64
 import html
 import json
 import ipaddress
+import math
 import re
 import socket
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 
 _UA = "DovariaAI/1.0 (+https://dovaria-ai.onrender.com)"
@@ -31,6 +37,10 @@ class UnsafeURLError(ValueError):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+
+
+class SearchQualityError(UnsafeURLError):
+    """Search routes answered, but nothing was relevant enough to show."""
 
 
 def _check_host(host: str) -> None:
@@ -212,7 +222,7 @@ def _dedupe(results, limit):
 
 def _ddg_search(query: str, limit: int) -> list[dict]:
     url = ("https://lite.duckduckgo.com/lite/?q="
-           + urllib.parse.quote_plus(query))
+           + urllib.parse.quote_plus(query) + "&kl=us-en")
     _, body, _ = fetch_public(url, max_bytes=400_000, timeout=10,
                               browser_ua=True)
     page = body.decode("utf-8", "replace")
@@ -236,7 +246,8 @@ _BRAVE_BLOCK_RE = re.compile(
 
 def _brave_search(query: str, limit: int) -> list[dict]:
     url = ("https://search.brave.com/search?q="
-           + urllib.parse.quote_plus(query))
+           + urllib.parse.quote_plus(query)
+           + "&country=US&search_lang=en&ui_lang=en-US&source=web")
     _, body, _ = fetch_public(url, max_bytes=900_000, timeout=10,
                               browser_ua=True)
     page = body.decode("utf-8", "replace")
@@ -297,7 +308,7 @@ def parse_bing_html(page: str, limit: int = 6) -> list[dict]:
 def _bing_search(query: str, limit: int) -> list[dict]:
     url = ("https://www.bing.com/search?q="
            + urllib.parse.quote_plus(query)
-           + f"&count={max(limit, 10)}&setlang=en-US")
+           + f"&count={max(limit, 10)}&cc=US&mkt=en-US&setlang=en-US")
     _, body, _ = fetch_public(url, max_bytes=900_000, timeout=10,
                               browser_ua=True)
     return parse_bing_html(body.decode("utf-8", "replace"), limit)
@@ -328,40 +339,292 @@ def _marginalia_search(query: str, limit: int) -> list[dict]:
     return parse_marginalia_payload(payload, limit)
 
 
-def web_search(query: str, limit: int = 6) -> list[dict]:
-    """Keyless search, ordered for shared-IP reliability.
+_STOPWORDS = {
+    "a", "about", "an", "and", "are", "at", "be", "by", "do", "does",
+    "find", "for", "from", "how", "i", "in", "is", "it", "look", "me",
+    "near", "of", "on", "or", "please", "search", "the", "to", "up",
+    "what", "when", "where", "who", "why", "with",
+}
+_GENERIC_TERMS = {
+    "ai", "app", "best", "guide", "home", "homepage", "hours", "info",
+    "information", "login", "news", "official", "online", "page",
+    "price", "prices", "site", "top", "website",
+}
+_SYNONYMS = (
+    {"address", "directions", "location"},
+    {"career", "careers", "hiring", "job", "jobs"},
+    {"college", "school", "university"},
+    {"contact", "email", "phone"},
+    {"cost", "fee", "fees", "price", "prices", "tuition"},
+    {"hours", "open", "opening"},
+)
+_URL_NOISE = {"www", "com", "org", "net", "edu", "gov", "html", "htm",
+              "php", "aspx", "index", "home"}
 
-    Bing (mainstream index, lighter bot wall) -> Marginalia public
-    JSON (official endpoint, tolerant of automation, niche index) ->
-    DuckDuckGo Lite -> Brave. The last two stay as fallbacks even
-    though both rate-limited Render's shared IP on Dec 22, 2026.
-    Failure is reported only after every route fails or returns no
-    usable results, with each route's status named.
+
+def _stem(token: str) -> str:
+    if len(token) > 4 and token.endswith("ies"):
+        return token[:-3] + "y"
+    for suffix in ("ing", "ed", "es", "s"):
+        if len(token) > len(suffix) + 3 and token.endswith(suffix):
+            return token[:-len(suffix)]
+    return token
+
+
+def _tokens(text: str) -> list[str]:
+    folded = unicodedata.normalize("NFKD", str(text or ""))
+    folded = "".join(c for c in folded if not unicodedata.combining(c))
+    return [_stem(t) for t in re.findall(r"[a-z0-9]+", folded.lower())]
+
+
+def _query_terms(query: str) -> list[str]:
+    terms = []
+    for token in _tokens(query.strip().strip('"')):
+        if token not in _STOPWORDS and token not in terms:
+            terms.append(token)
+    return terms or _tokens(query)
+
+
+def _term_variants(term: str) -> set[str]:
+    variants = {term}
+    for group in _SYNONYMS:
+        if term in group:
+            variants.update(_stem(word) for word in group)
+    return variants
+
+
+def _field_terms(query_terms: list[str], field_tokens: list[str]) -> set[str]:
+    token_set = set(field_tokens)
+    # An acronym in a title or URL can stand for the whole named thing:
+    # WCCCD matches Wayne County Community College District.
+    if len(query_terms) >= 3:
+        acronym = "".join(term[0] for term in query_terms)
+        if acronym in token_set:
+            return set(query_terms)
+    return {term for term in query_terms
+            if _term_variants(term) & token_set}
+
+
+def _url_tokens(url: str) -> list[str]:
+    parsed = urllib.parse.urlparse(str(url or ""))
+    raw = " ".join([parsed.netloc, urllib.parse.unquote(parsed.path),
+                    urllib.parse.unquote(parsed.query)])
+    return [t for t in _tokens(raw) if t not in _URL_NOISE]
+
+
+def relevance_score(query: str, result: dict) -> float:
+    """Score 0-100 for how clearly a result is about the query.
+
+    Title matches weigh most, then URL, then snippet. An exact phrase
+    in the title is the strongest single signal.
+    """
+    terms = _query_terms(query)
+    if not terms:
+        return 0.0
+    title_tokens = _tokens(result.get("title", ""))
+    snippet_tokens = _tokens(result.get("snippet", ""))
+    url_tokens = _url_tokens(result.get("url", ""))
+    title_hits = _field_terms(terms, title_tokens)
+    snippet_hits = _field_terms(terms, snippet_tokens)
+    url_hits = _field_terms(terms, url_tokens)
+    all_hits = title_hits | snippet_hits | url_hits
+    n = len(terms)
+    score = (50 * len(all_hits) / n
+             + 25 * len(title_hits) / n
+             + 15 * len(url_hits) / n
+             + 10 * len(snippet_hits) / n)
+    phrase = " ".join(terms)
+    if len(terms) > 1:
+        if phrase in " ".join(title_tokens):
+            score += 20
+        elif phrase in " ".join(url_tokens):
+            score += 10
+        elif phrase in " ".join(snippet_tokens):
+            score += 8
+    return min(100.0, round(score, 2))
+
+
+def _is_relevant(query: str, result: dict) -> bool:
+    terms = _query_terms(query)
+    if not terms:
+        return False
+    hits = set()
+    for tokens in (_tokens(result.get("title", "")),
+                   _tokens(result.get("snippet", "")),
+                   _url_tokens(result.get("url", ""))):
+        hits |= _field_terms(terms, tokens)
+    n = len(terms)
+    if n == 1:
+        enough = len(hits) == 1
+    elif n == 2:
+        if len(hits) == 2:
+            enough = True
+        elif len(hits) == 1:
+            matched = next(iter(hits))
+            other = next(term for term in terms if term != matched)
+            # One distinctive term can carry a two-word query when the
+            # other word is generic or tiny: "Dovaria AI" matching a
+            # Dovaria title is a match; "pizza Detroit" matching only
+            # Detroit is not.
+            enough = (other in _GENERIC_TERMS
+                      or (len(matched) >= 7 and len(other) <= 3))
+        else:
+            enough = False
+    else:
+        enough = len(hits) >= math.ceil(n * 0.55)
+    return enough and relevance_score(query, result) >= 30
+
+
+def _canonical_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(str(url or ""))
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(parsed.query)
+             if not k.lower().startswith("utm_")
+             and k.lower() not in ("fbclid", "gclid")]
+    return (host + parsed.path.rstrip("/")
+            + ("?" + urllib.parse.urlencode(sorted(query)) if query else ""))
+
+
+def _merge_and_rank(query: str, annotated: list[dict],
+                    limit: int) -> list[dict]:
+    """Dedupe across routes, drop junk, rank by relevance then route."""
+    merged: dict[str, dict] = {}
+    for item in annotated:
+        result = item["result"]
+        key = _canonical_url(result["url"])
+        bonus = (item["priority"] * 1.5
+                 + max(0.0, 3 - item["rank"] * 0.3)
+                 + (3 if item.get("exact") else 0))
+        if key not in merged:
+            merged[key] = {
+                "title": result["title"], "url": result["url"],
+                "snippet": result.get("snippet", ""),
+                "sources": [item["engine"]],
+                "_priority": item["priority"], "_rank": item["rank"],
+                "_bonus": bonus,
+            }
+            continue
+        kept = merged[key]
+        if item["engine"] not in kept["sources"]:
+            kept["sources"].append(item["engine"])
+            kept["_bonus"] += 4  # independent routes agreeing matters
+        kept["_bonus"] = max(kept["_bonus"], bonus + 4)
+        if len(result.get("snippet", "")) > len(kept["snippet"]):
+            kept["snippet"] = result["snippet"]
+        if item["priority"] > kept["_priority"]:
+            kept["title"], kept["url"] = result["title"], result["url"]
+            kept["_priority"], kept["_rank"] = item["priority"], item["rank"]
+    ranked = []
+    for item in merged.values():
+        if not _is_relevant(query, item):
+            continue
+        item["relevance"] = relevance_score(query, item)
+        item["source"] = item["sources"][0]
+        ranked.append(item)
+    ranked.sort(key=lambda r: (-(r["relevance"] + r["_bonus"]),
+                               -r["_priority"], r["_rank"]))
+    out = []
+    for item in ranked[:limit]:
+        out.append({k: item[k] for k in
+                    ("title", "url", "snippet", "source", "sources",
+                     "relevance")})
+    return out
+
+
+def _run_engines(engines, query: str, fetch_limit: int,
+                 exact: bool = False):
+    """Run routes in parallel. Returns (annotated, failures, succeeded)."""
+    annotated, failures, succeeded = [], {}, []
+
+    def call(name, engine, priority):
+        return engine(query, fetch_limit)
+
+    with ThreadPoolExecutor(max_workers=len(engines)) as pool:
+        futures = [(name, priority,
+                    pool.submit(call, name, engine, priority))
+                   for name, engine, priority in engines]
+        for name, priority, future in futures:
+            try:
+                results = future.result()
+            except UnsafeURLError as exc:
+                failures[name] = (f"{name} HTTP {exc.status}" if exc.status
+                                  else f"{name} unavailable")
+                continue
+            except Exception:
+                failures[name] = f"{name} unavailable"
+                continue
+            succeeded.append(name)
+            if not results:
+                failures[name] = f"{name} no results"
+            for rank, result in enumerate(results or []):
+                annotated.append({"engine": name, "priority": priority,
+                                  "rank": rank, "result": result,
+                                  "exact": exact})
+    return annotated, failures, succeeded
+
+
+def web_search(query: str, limit: int = 6) -> list[dict]:
+    """Keyless search, merged and relevance-filtered.
+
+    Brave and DuckDuckGo Lite run first in parallel and are preferred
+    when they answer. Bing and Marginalia run to fill the list when
+    the preferred routes are rate-limited or return too little. If
+    fewer than two relevant results survive, the routes that answered
+    are retried once with the exact quoted phrase. Results that do
+    not clearly match the query are dropped; if everything that came
+    back is low-relevance, SearchQualityError says so instead of
+    presenting junk as matches.
     """
     query = query.strip()[:200]
     if not query:
         raise UnsafeURLError("Search needs a query.")
     limit = max(1, min(10, int(limit)))
-    engines = (("Bing", _bing_search),
-               ("Marginalia", _marginalia_search),
-               ("DuckDuckGo", _ddg_search),
-               ("Brave", _brave_search))
-    failures = []
-    for name, engine in engines:
-        try:
-            results = engine(query, limit)
-        except UnsafeURLError as exc:
-            failures.append(f"{name} HTTP {exc.status}" if exc.status
-                            else f"{name} unavailable")
-            continue
-        except Exception:
-            failures.append(f"{name} unavailable")
-            continue
-        if results:
-            return results
-        failures.append(f"{name} no results")
-    if all(item.endswith("no results") for item in failures):
-        return []
-    raise UnsafeURLError(
-        "every free search route failed (" + "; ".join(failures) +
-        "). Try again in a few minutes.")
+    fetch_limit = 10
+    preferred = (("Brave", _brave_search, 4),
+                 ("DuckDuckGo", _ddg_search, 3))
+    fallback = (("Bing", _bing_search, 2),
+                ("Marginalia", _marginalia_search, 1))
+    order = [name for name, _, _ in preferred + fallback]
+
+    annotated, failures, succeeded = _run_engines(
+        preferred, query, fetch_limit)
+    results = _merge_and_rank(query, annotated, limit)
+    if len(results) < limit:
+        more, more_failures, more_ok = _run_engines(
+            fallback, query, fetch_limit)
+        annotated += more
+        failures.update(more_failures)
+        succeeded += more_ok
+        results = _merge_and_rank(query, annotated, limit)
+
+    already_quoted = query.startswith('"') and query.endswith('"')
+    if (len(results) < 2 and len(_query_terms(query)) >= 2
+            and not already_quoted and succeeded):
+        retry = tuple(engine for engine in preferred + fallback
+                      if engine[0] in succeeded)
+        more, _, _ = _run_engines(retry, f'"{query}"', fetch_limit,
+                                  exact=True)
+        if more:
+            annotated += more
+            results = _merge_and_rank(query, annotated, limit)
+
+    if results:
+        return results
+    failure_text = "; ".join(failures[name] for name in order
+                             if name in failures)
+    if annotated:
+        message = (f"only low-relevance results came back for "
+                   f"\"{query}\" from the free search routes, so I am "
+                   f"not presenting them as matches. Try adding a "
+                   f"place, an organization, or an exact phrase.")
+        if failure_text:
+            message += f" Route status: {failure_text}."
+        raise SearchQualityError(message)
+    if failures and not all(v.endswith("no results")
+                            for v in failures.values()):
+        raise UnsafeURLError(
+            "every free search route failed (" + failure_text +
+            "). Try again in a few minutes.")
+    return []
