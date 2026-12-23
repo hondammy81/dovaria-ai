@@ -24,7 +24,7 @@ from .documents import get_artifact
 
 AGENT = DovariaAI()
 PLATFORM = AGENT.platform
-BUILD = "all8"
+BUILD = "all9"
 MAX_BODY = 6_000_000
 _RATE: dict[str, list[float]] = {}
 _RATE_LOCK = threading.Lock()
@@ -44,222 +44,372 @@ def _rate_ok(ip: str) -> bool:
         return True
 
 
-PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Dovaria AI</title>
-<link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#0d1117">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
+PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dovaria AI</title><link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0d1117"><link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
-:root{--ink:#0d1117;--panel:#131a22;--line:#22303d;--text:#e8eef4;--muted:#8fa3b3;--ember:#e2703a}
-*{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:var(--ink);color:var(--text);display:flex;height:100dvh}
-.serif{font-family:Georgia,"Iowan Old Style","Times New Roman",serif}
-#welcome{position:fixed;inset:0;z-index:20;background:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;text-align:center;transition:opacity .45s}
+:root{--ink:#0d1117;--panel:rgba(19,26,34,.82);--panel2:rgba(28,38,50,.72);--line:rgba(143,163,179,.22);--text:#e8eef4;--muted:#9db0c0;--ember:#e2703a;--mint:#7fd1ae}
+*{box-sizing:border-box}html,body{height:100%}
+body{font-family:system-ui,-apple-system,sans-serif;margin:0;color:var(--text);display:flex;height:100dvh;overflow:hidden;background:var(--ink)}
+body:before{content:"";position:fixed;inset:0;background:url(/tower.webp) center 28%/cover no-repeat;opacity:.34;filter:saturate(.85)}
+body:after{content:"";position:fixed;inset:0;background:linear-gradient(100deg,rgba(13,17,23,.96) 0%,rgba(13,17,23,.88) 42%,rgba(13,17,23,.55) 78%,rgba(13,17,23,.82)),linear-gradient(to top,var(--ink),transparent 45%)}
+.serif{font-family:Georgia,"Iowan Old Style",serif}
+#welcome{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;text-align:center;transition:opacity .45s;background:var(--ink)}
 #welcome.gone{opacity:0;pointer-events:none}
 #welcome img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 30%}
-#welcome .veil{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(13,17,23,.25),rgba(13,17,23,0) 40%,rgba(13,17,23,.88) 78%,var(--ink))}
+#welcome .veil{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(13,17,23,.2),transparent 40%,rgba(13,17,23,.9) 78%,var(--ink))}
 #welcome .inner{position:relative;padding:0 22px 9dvh;max-width:640px}
-#welcome .kicker{letter-spacing:.32em;font-size:12px;color:var(--ember);font-weight:700;text-transform:uppercase}
+.kicker{letter-spacing:.32em;font-size:11px;color:var(--ember);font-weight:700;text-transform:uppercase}
 #welcome h1{font-size:clamp(38px,7vw,58px);line-height:1.05;margin:12px 0 10px;font-weight:500}
-#welcome p{color:#c7d3de;font-size:16px;line-height:1.55;margin:0 auto 24px;max-width:520px}
-#enter{background:var(--ember);color:#fff;border:0;border-radius:999px;padding:14px 42px;font-size:16px;font-weight:700;cursor:pointer}
-#enter:hover{filter:brightness(1.08)}
-#welcome .honest{margin-top:16px;font-size:12.5px;color:var(--muted)}
-nav{width:216px;flex:0 0 216px;border-right:1px solid var(--line);padding:16px 10px;display:flex;flex-direction:column;gap:2px;overflow:auto}
-.brand{display:flex;align-items:center;gap:9px;padding:2px 8px 6px;font-size:19px}
-.brand .dot{width:26px;height:26px;border-radius:7px;background:var(--ember);color:#fff;display:grid;place-items:center;font-size:15px;font-family:Georgia,serif}
-.brand small{display:block;font-size:11px;color:var(--muted);font-family:system-ui,sans-serif;letter-spacing:.04em}
-.group{font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);padding:14px 8px 5px}
-nav a{display:flex;align-items:center;gap:9px;color:var(--muted);text-decoration:none;font-size:14px;padding:7px 8px;border-radius:8px;cursor:pointer}
-nav a:hover{background:var(--panel);color:var(--text)}
-nav a.on{color:var(--text);background:var(--panel);box-shadow:inset 2px 0 0 var(--ember)}
-nav a svg{width:16px;height:16px;flex:0 0 16px}
-nav .sp{flex:1}
-nav button{background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:7px 8px;font-size:13px;cursor:pointer;text-align:left}
-nav button:hover{color:var(--text);border-color:var(--ember)}
-main{flex:1;display:flex;flex-direction:column;min-width:0}
-#log{flex:1;overflow:auto;padding:26px 18px;max-width:760px;width:100%;margin:0 auto}
-.msg{margin:8px 0;max-width:82%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:15px;overflow-wrap:anywhere}
-.me{background:var(--ember);color:#fff;margin-left:auto}
+#welcome p{color:#c7d3de;line-height:1.55;margin:0 auto 24px;max-width:520px}
+.btn{background:var(--ember);color:#fff;border:0;border-radius:999px;padding:12px 26px;font-weight:700;cursor:pointer;font-size:14px}
+.btn:hover{filter:brightness(1.1)} .btn.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.btn.small{padding:7px 13px;font-size:12.5px}
+.honest{margin-top:14px;font-size:12.5px;color:var(--muted)}
+nav{position:relative;z-index:2;width:222px;flex:0 0 222px;padding:18px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto;background:linear-gradient(to right,rgba(13,17,23,.92),rgba(13,17,23,.55) 82%,transparent)}
+.brand{display:flex;gap:10px;align-items:center;padding:2px 8px 8px}
+.brand .dot{width:30px;height:30px;border-radius:50% 50% 50% 6px;background:linear-gradient(145deg,var(--ember),#9c3f1d);display:grid;place-items:center;font-family:Georgia,serif}
+.brand b{font-size:19px}.brand small{display:block;color:var(--muted);font-size:11px}
+.group{font-size:10px;letter-spacing:.24em;text-transform:uppercase;color:var(--muted);padding:15px 9px 5px}
+nav a{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:14px;padding:8px 9px;border-radius:10px;cursor:pointer}
+nav a:hover{background:var(--panel);color:var(--text)} nav a.on{color:var(--text);background:var(--panel2);box-shadow:inset 2px 0 0 var(--ember)}
+nav a svg{width:16px;height:16px;flex:0 0 16px} nav .sp{flex:1}
+#status{font-size:11.5px;color:var(--muted);padding:8px 9px;line-height:1.5}
+#status i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mint);margin-right:6px}
+main{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;min-width:0}
+#topbar{display:none}
+.wrap{flex:1;overflow:auto;padding:30px 20px 18px;width:100%;max-width:820px;margin:0 auto;scrollbar-width:thin}
+.viewhead{margin:4px 2px 18px}.viewhead h2{font-family:Georgia,serif;font-weight:500;font-size:clamp(27px,4.5vw,38px);margin:5px 0 6px}
+.viewhead p{color:var(--muted);margin:0;line-height:1.55;max-width:620px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.card{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px 18px 18px 5px;padding:15px 16px;margin:0 0 12px;backdrop-filter:blur(10px);line-height:1.55;font-size:14px}
+.card h3{margin:2px 0 6px;font-size:15.5px}.card .muted,.muted{color:var(--muted)}
+.card .meta{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ember);font-weight:700}
+.card .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px;align-items:center}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:11.5px;color:var(--muted)}
+.pill.open{color:var(--mint);border-color:rgba(127,209,174,.4)}
+.empty{border:1px dashed rgba(226,112,58,.45);background:rgba(226,112,58,.06)}
+input,textarea,select{width:100%;background:rgba(13,17,23,.72);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:11px 13px;font:inherit;font-size:14px;margin:5px 0}
+input:focus,textarea:focus{outline:none;border-color:var(--ember)}
+form.inline{display:flex;gap:8px}form.inline input{flex:1;margin:0}form.inline .btn{flex:0 0 auto}
+.progress{height:6px;background:rgba(143,163,179,.18);border-radius:99px;overflow:hidden;margin:10px 0}
+.progress i{display:block;height:100%;background:linear-gradient(to right,var(--ember),var(--mint))}
+#log{display:flex;flex-direction:column}
+.hero{padding:8dvh 4px 26px}.hero h2{font-family:Georgia,serif;font-weight:500;font-size:clamp(32px,6vw,50px);line-height:1.08;margin:8px 0}
+.hero p{color:#c7d3de;line-height:1.6;max-width:560px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.chip{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px}
+.chip:hover{border-color:var(--ember)}
+.msg{margin:7px 0;max-width:84%;padding:11px 15px;border-radius:18px 18px 18px 5px;white-space:pre-wrap;line-height:1.58;font-size:15px;overflow-wrap:anywhere;backdrop-filter:blur(8px)}
+.me{background:linear-gradient(145deg,#c85a2e,var(--ember));color:#fff;margin-left:auto;border-radius:18px 18px 5px 18px}
 .ai{background:var(--panel);border:1px solid var(--line)}
-.route{font-size:11px;color:var(--muted);margin:2px 4px 10px}
-.msg img{max-width:100%;border-radius:10px;display:block;margin-top:8px}
-.msg a{color:var(--ember)}
-form{display:flex;gap:8px;padding:12px 14px 16px;max-width:760px;width:100%;margin:0 auto}
-input[type=text]{flex:1;padding:12px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:15px;min-width:0}
-input:focus{outline:none;border-color:var(--ember)}
-form button{padding:11px 17px;border-radius:999px;border:0;background:var(--ember);color:#fff;font-weight:600;cursor:pointer;font-size:14px}
-form button.ghost{background:var(--panel);color:var(--text);border:1px solid var(--line)}
-#panel{display:none;flex:1;overflow:auto;padding:26px 18px;max-width:760px;width:100%;margin:0 auto}
-#panel h2{font-family:Georgia,serif;font-weight:500;font-size:24px;margin:6px 0 14px}
-#panel .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:8px 0;font-size:14px;line-height:1.5}
-#panel .card b{display:block}
-#panel .muted{color:var(--muted)}
-#panel button{background:none;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:13px;margin-left:8px}
-#panel button:hover{border-color:var(--ember)}
-@media(max-width:640px){nav{width:56px;flex-basis:56px;padding:14px 6px}nav a span,nav .brand b,nav .brand small,nav button span,.group{display:none}nav a{justify-content:center}}
+.route{font-size:11px;color:var(--muted);margin:1px 5px 9px}
+.msg img,.msg video{max-width:100%;border-radius:12px;display:block;margin-top:8px}.msg a{color:#ffb287}
+.typing i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ember);margin-right:4px;animation:blink 1s infinite}
+.typing i:nth-child(2){animation-delay:.18s}.typing i:nth-child(3){animation-delay:.36s}
+@keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
+#composer{padding:10px 16px calc(14px + env(safe-area-inset-bottom));max-width:820px;width:100%;margin:0 auto}
+#composer .box{display:flex;gap:7px;align-items:flex-end;background:rgba(19,26,34,.92);border:1px solid var(--line);border-radius:24px;padding:7px;backdrop-filter:blur(12px)}
+#composer textarea{flex:1;border:0;background:none;resize:none;max-height:130px;margin:0;padding:9px 10px}
+#composer button{border-radius:999px;border:0;cursor:pointer;font-weight:700;padding:10px 15px;background:var(--ember);color:#fff}
+#composer button.ghost{background:transparent;color:var(--muted);border:1px solid var(--line);padding:10px 12px}
+#attachname{font-size:12px;color:var(--muted);padding:0 10px 6px;display:none}
+@media(max-width:680px){
+ body{flex-direction:column}
+ nav{order:2;width:100%;flex:0 0 auto;flex-direction:row;overflow-x:auto;padding:7px 8px calc(7px + env(safe-area-inset-bottom));background:rgba(13,17,23,.94);border-top:1px solid var(--line)}
+ .brand,.group,#status,nav .sp{display:none}
+ nav a{flex-direction:column;gap:3px;font-size:10.5px;padding:7px 9px;white-space:nowrap}
+ #topbar{display:flex;justify-content:space-between;align-items:center;padding:13px 16px 4px;position:relative;z-index:2}
+ #topbar b{font-family:Georgia,serif;font-size:18px}#topbar span{color:var(--muted);font-size:11px}
+ .wrap{padding:16px 14px 12px}.msg{max-width:92%}
+}
 </style></head><body>
-<div id="welcome">
- <img src="/tower.webp" alt="A dark tower at night above a quiet city">
- <div class="veil"></div>
- <div class="inner">
-  <div class="kicker">Dovaria AI</div>
-  <h1 class="serif">Awake in the tower.</h1>
-  <p>Talk in fragments. It expands them, remembers per person, and keeps open loops until proof closes them.</p>
-  <button id="enter">Enter</button>
-  <div class="honest">Still being built. Free routes only, so it may wake slowly.</div>
- </div>
-</div>
-<nav>
- <div class="brand"><span class="dot">D</span><span><b class="serif">Dovaria AI</b><small>Awake in the tower</small></span></div>
- <div class="group">Talk</div>
- <a data-view="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>Search</span></a>
- <a data-view="chat" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></a>
- <div class="group">Yours</div>
- <a data-view="feed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1" fill="currentColor"/></svg><span>Feed</span></a>
- <a data-view="ideas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg><span>Ideas</span></a>
- <a data-view="goals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span>Goals</span></a>
- <a data-view="memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>Memory</span></a>
- <div class="group">Together</div>
- <a data-view="rooms"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Rooms</span></a>
- <div class="group">System</div>
- <a data-view="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg><span>Account</span></a>
- <a data-view="caps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 4.9L20 8l-4 3.9.9 5.6L12 14.9 7.1 17.5 8 11.9 4 8l5.6-1.1z"/></svg><span>Abilities</span></a>
- <div class="sp"></div>
- <button id="install" style="display:none"><span>Install app</span></button>
-</nav>
-<main>
- <div id="log"></div>
- <div id="panel"></div>
- <form id="f"><input type="text" id="i" placeholder="Talk to Dovaria AI" autocomplete="off">
- <input type="file" id="file" style="display:none">
- <button type="button" id="attach" class="ghost" title="Attach image or file">+</button>
- <button type="button" id="mic" class="ghost">Voice</button><button>Send</button></form>
+<div id="welcome"><img src="/tower.webp" alt="A dark tower at night">
+<div class="veil"></div><div class="inner"><div class="kicker">Dovaria AI</div>
+<h1 class="serif">Awake in the tower.</h1>
+<p>Talk in fragments. It expands them, remembers per person, and keeps open loops until proof closes them.</p>
+<button class="btn" id="enter">Enter</button>
+<div class="honest">Still being built. Free routes only, so it may wake slowly.</div></div></div>
+<nav id="nav"></nav>
+<main><div id="topbar"><b>Dovaria AI</b><span>Awake in the tower</span></div>
+<div class="wrap" id="wrap"></div>
+<div id="composer"><div id="attachname"></div><div class="box">
+<input type="file" id="file" style="display:none">
+<button type="button" class="ghost" id="attach" title="Attach image or file">+</button>
+<textarea id="i" rows="1" placeholder="Talk to Dovaria AI"></textarea>
+<button type="button" class="ghost" id="mic">Voice</button>
+<button type="button" id="sendbtn">Send</button></div></div>
 </main>
 <script>
-const log=document.getElementById('log'),inp=document.getElementById('i'),panel=document.getElementById('panel');
+const wrap=document.getElementById('wrap'),inp=document.getElementById('i');
 const person=localStorage.getItem('dovaria_person')||('p'+Math.random().toString(36).slice(2));
 localStorage.setItem('dovaria_person',person);
-function add(t,c,route,attachments){const d=document.createElement('div');d.className='msg '+c;d.textContent=t;
- (attachments||[]).forEach(a=>{if(a.kind==='image'){const img=document.createElement('img');img.src=a.url;img.alt='Generated image';d.appendChild(img);} if(a.kind==='audio'){const au=document.createElement('audio');au.controls=true;au.src=a.url;d.appendChild(au);} if(a.kind==='video'){const v=document.createElement('video');v.controls=true;v.src=a.url;v.style.maxWidth='100%';d.appendChild(v);}
-  const link=document.createElement('a');link.href=a.url;link.download=a.filename||'';link.textContent='Download '+(a.filename||'file');
-  const wrap=document.createElement('div');wrap.appendChild(link);d.appendChild(wrap);});
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const linkify=s=>esc(s).replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');
+const when=t=>t?new Date(t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+async function api(path,opts){const r=await fetch(path,opts);let j={};try{j=await r.json()}catch(e){}
+ if(!r.ok)throw new Error(j.error||j.reply||('Request failed '+r.status));return j}
+const post=(path,body)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:person,...body})});
+const ICONS={search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',chat:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',feed:'<path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>',ideas:'<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/>',goals:'<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',memory:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',rooms:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',account:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>',caps:'<path d="M12 2l2.4 4.9L20 8l-4 3.9.9 5.6L12 14.9 7.1 17.5 8 11.9 4 8l5.6-1.1z"/>'};
+const NAV=[['Talk',[['chat','Chat'],['search','Search']]],['Yours',[['feed','Feed'],['ideas','Ideas'],['goals','Goals'],['memory','Memory']]],['Together',[['rooms','Rooms']]],['System',[['account','Account'],['caps','Abilities']]]];
+let view='chat',chatStarted=false;
+const nav=document.getElementById('nav');
+nav.innerHTML='<div class="brand"><span class="dot">D</span><span><b class="serif">Dovaria AI</b><small>Awake in the tower</small></span></div>'+
+ NAV.map(([g,items])=>'<div class="group">'+g+'</div>'+items.map(([v,label])=>
+ '<a data-view="'+v+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'+ICONS[v]+'</svg><span>'+label+'</span></a>').join('')).join('')+
+ '<div class="sp"></div><div id="status"><i></i><span id="statustext">Checking the tower</span></div>'+
+ '<button class="btn ghost small" id="install" style="display:none">Install app</button>';
+nav.querySelectorAll('a').forEach(a=>a.onclick=()=>go(a.dataset.view));
+function head(kicker,title,sub){return '<div class="viewhead"><div class="kicker">'+esc(kicker)+'</div><h2>'+esc(title)+'</h2><p>'+esc(sub)+'</p></div>'}
+function loading(title){wrap.innerHTML=head('Dovaria AI',title,'Opening this room of the tower.')+'<div class="card typing"><i></i><i></i><i></i></div>'}
+function fail(e){wrap.innerHTML+='<div class="card empty"><h3>That did not load</h3><span class="muted">'+esc(e.message||e)+'. The free host may be waking. Try again in a moment.</span><div class="row"><button class="btn small" onclick="go(view)">Try again</button></div></div>'}
+async function go(v){view=v;nav.querySelectorAll('a').forEach(a=>a.classList.toggle('on',a.dataset.view===v));
+ document.getElementById('composer').style.display=v==='chat'?'block':'none';
+ ({chat:showChat,search:showSearch,feed:showFeed,ideas:showIdeas,goals:showGoals,memory:showMemory,rooms:showRooms,account:showAccount,caps:showCaps}[v]||showChat)();
+ wrap.scrollTop=0}
+/* ---------- Chat ---------- */
+function showChat(){if(chatStarted)return;
+ wrap.innerHTML='<div id="log"><div class="hero"><div class="kicker">Inside the tower</div>'+
+ '<h2>What are we<br>working on?</h2><p>Give me a fragment. I will expand it, check what needs checking, remember what matters for you only, and keep the loop open until proof closes it.</p>'+
+ '<div class="chips">'+['Search for what changed in AI today','Weather in Southfield','Draw a tower at night','Add goal: finish one thing today','What do you remember about me?'].map(s=>'<button class="chip" data-say="'+esc(s)+'">'+esc(s)+'</button>').join('')+'</div></div></div>';
+ wrap.querySelectorAll('[data-say]').forEach(b=>b.onclick=()=>send(b.dataset.say));}
+function addMsg(t,c,route,attachments){chatStarted=true;const hero=wrap.querySelector('.hero');if(hero)hero.remove();
+ let log=document.getElementById('log');if(!log){wrap.innerHTML='<div id="log"></div>';log=document.getElementById('log')}
+ const d=document.createElement('div');d.className='msg '+c;d.innerHTML=linkify(t);
+ (attachments||[]).forEach(a=>{if(a.kind==='image'){const i=document.createElement('img');i.src=a.url;i.alt='Generated image';d.appendChild(i)}
+  if(a.kind==='audio'){const au=document.createElement('audio');au.controls=true;au.src=a.url;d.appendChild(au)}
+  if(a.kind==='video'){const vd=document.createElement('video');vd.controls=true;vd.src=a.url;d.appendChild(vd)}
+  const l=document.createElement('a');l.href=a.url;l.download=a.filename||'';l.textContent='Download '+(a.filename||'file');
+  const w=document.createElement('div');w.appendChild(l);d.appendChild(w)});
  log.appendChild(d);
- if(route){const r=document.createElement('div');r.className='route';r.textContent=route;log.appendChild(r);}
- log.scrollTop=log.scrollHeight;return d;}
-async function send(t,attachment){add(t||('[file] '+(attachment?attachment.name:'')),'me');
- const wait=add('Working...','ai');
+ if(route){const r=document.createElement('div');r.className='route';r.textContent=route;log.appendChild(r)}
+ wrap.scrollTop=wrap.scrollHeight;return d}
+let sending=false;
+async function send(t,attachment){if(sending)return;sending=true;view='chat';
+ nav.querySelectorAll('a').forEach(a=>a.classList.toggle('on',a.dataset.view==='chat'));
+ document.getElementById('composer').style.display='block';showChat();
+ addMsg(t||('[file] '+(attachment?attachment.name:'')),'me');
+ const wait=addMsg('','ai');wait.innerHTML='<span class="typing"><i></i><i></i><i></i></span> Working in the tower';
+ const started=Date.now();
  try{const payload={person_id:person,message:t};if(attachment)payload.attachment=attachment;
-  const r=await fetch('/talk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  const j=await r.json();wait.remove();
-  add(j.reply,'ai',j.route?('via '+j.route+(j.revised?' Â· critic-checked':'')):'',j.attachments);return j.reply;}
- catch(e){wait.remove();add('I could not reach my server just now. Try again in a moment.','ai');return '';}}
-document.getElementById('f').onsubmit=e=>{e.preventDefault();const t=inp.value.trim();if(t){inp.value='';showChat();send(t);}};
+  const j=await api('/talk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  wait.remove();addMsg(j.reply,'ai',j.route?('via '+j.route+(j.revised?' · critic-checked':'')+' · '+Math.max(1,Math.round((Date.now()-started)/1000))+'s'):'',j.attachments);
+  sending=false;return j.reply}
+ catch(e){wait.remove();addMsg('I could not reach my server just now: '+e.message+'. Nothing was sent anywhere else. Try again in a moment.','ai');sending=false;return ''}}
+function submitChat(){const t=inp.value.trim();if(!t)return;inp.value='';inp.style.height='auto';send(t)}
+document.getElementById('sendbtn').onclick=submitChat;
+inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submitChat()}});
+inp.addEventListener('input',()=>{inp.style.height='auto';inp.style.height=Math.min(130,inp.scrollHeight)+'px'});
 const fileInput=document.getElementById('file');
 document.getElementById('attach').onclick=()=>fileInput.click();
 fileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;
- if(f.size>4*1024*1024){add('That file is over 4 MB.','ai');return;}
+ if(f.size>4*1024*1024){addMsg('That file is over 4 MB, so I did not send it.','ai');return}
+ const an=document.getElementById('attachname');an.style.display='block';an.textContent='Attaching '+f.name+' ('+Math.round(f.size/1024)+' KB)';
  const reader=new FileReader();
- reader.onload=()=>{const b64=String(reader.result).split(',')[1];
-  send(inp.value.trim(),{name:f.name,data_base64:b64});inp.value='';};
- reader.readAsDataURL(f);fileInput.value='';};
-function showChat(){panel.style.display='none';log.style.display='block';}
-function card(title,body,actions){const d=document.createElement('div');d.className='card';
- const b=document.createElement('b');b.textContent=title;d.appendChild(b);
- const s=document.createElement('span');s.className='muted';s.textContent=body;d.appendChild(s);
- (actions||[]).forEach(([label,fn])=>{const btn=document.createElement('button');btn.textContent=label;btn.onclick=fn;d.appendChild(btn);});
- panel.appendChild(d);}
-async function showPanel(view){log.style.display='none';panel.style.display='block';panel.innerHTML='';
- const h=document.createElement('h2');panel.appendChild(h);
- try{
-  if(view==='goals'){h.textContent='Tasks and goals';
-   const j=await (await fetch('/api/tasks?person_id='+encodeURIComponent(person))).json();
-   if(!j.tasks.length)card('Nothing open','Say: add task: ... or add goal: ...');
-   j.tasks.forEach(t=>card((t.kind==='goal'?'Goal ':'Task ')+t.id+': '+t.title,
-    t.status+(t.due_at?' Â· due '+new Date(t.due_at*1000).toLocaleString():''),
-    t.status==='open'?[['Delete',async()=>{await fetch('/api/tasks/'+t.id+'?person_id='+encodeURIComponent(person),{method:'DELETE'});showPanel('goals');}]]:[]));
-   card('Reminder limit','Reminders show here and in chat when due. Push is configured on the server; enable notifications in Account.');}
-  else if(view==='memory'){h.textContent='Your memory';
-   const j=await (await fetch('/api/memory?person_id='+encodeURIComponent(person))).json();
-   if(!j.memories.length)card('Nothing stored','Say: remember that ...');
-   j.memories.forEach(m=>card('['+m.id+'] '+m.kind,m.text,
-    [['Forget',async()=>{await fetch('/api/memory/'+m.id+'?person_id='+encodeURIComponent(person),{method:'DELETE'});showPanel('memory');}]]));
-   card('Export','Download everything I hold for you.',
-    [['Export JSON',()=>{window.location='/api/memory/export?person_id='+encodeURIComponent(person);}]]);}
-  else if(view==='feed'||view==='ideas'){
-   h.textContent=view==='feed'?'Feed':'Ideas';
-   const j=await (await fetch('/api/'+view+'?person_id='+encodeURIComponent(person))).json();
-   if(!j.items.length)card('Nothing yet','Say: add '+(view==='feed'?'feed':'idea')+': ...');
-   j.items.forEach(i=>card(i.title,(i.body||'')+(i.status?' Â· '+i.status:'')));
-   const n=await (await fetch('/api/notifications?person_id='+encodeURIComponent(person))).json();
-   if(n.items.length){const s2=document.createElement('h2');s2.textContent='Notifications';panel.appendChild(s2);
-    n.items.forEach(i=>card(i.title,i.body||''));}}
-  else if(view==='rooms'){h.textContent='Rooms';
-   const j=await (await fetch('/api/rooms?person_id='+encodeURIComponent(person))).json();
-   if(!j.items.length)card('No rooms','Say in chat: create room: <name>, or join room <invite code>.');
-   for(const r of j.items){card(r.name,'Invite code: '+r.invite_code);
-    const m=await (await fetch('/api/rooms/'+r.id+'/messages?person_id='+encodeURIComponent(person))).json();
-    (m.items||[]).forEach(x=>card(x.display||x.person_id,x.text));}}
-  else if(view==='account'){h.textContent='Account';
-   const me=await (await fetch('/api/me')).json();
-   if(me.user){card('Signed in',me.user.email);
-    card('Storage',me.platform.storage+(me.platform.durable?' (durable)':' (ephemeral until DATABASE_URL is set)'));
-    card('Push',me.platform.push_configured?'Configured. Use Enable notifications below.':'Not configured on server yet (VAPID keys needed).',
-     [['Enable notifications',enablePush],['Sign out',async()=>{await fetch('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});showPanel('account');}]]);}
-   else{card('Guest','You are a guest in this browser. Create an account and your guest memory, tasks, and rooms move with you.');
-    const form=document.createElement('div');form.className='card';
-    form.innerHTML='<b>Sign in or create account</b><input id="ae" type="email" placeholder="Email" style="display:block;width:100%;margin:8px 0;padding:9px"><input id="ap" type="password" placeholder="Password (8+)" style="display:block;width:100%;margin:8px 0;padding:9px">';
-    const mk=(label,path)=>{const b=document.createElement('button');b.textContent=label;
-     b.onclick=async()=>{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({email:document.getElementById('ae').value,password:document.getElementById('ap').value,guest_person_id:person})});
-      const j=await r.json(); if(j.error)card('Could not',j.error); else showPanel('account');};
-     form.appendChild(b);};
-    mk('Create account','/api/auth/register');mk('Sign in','/api/auth/login');
-    panel.appendChild(form);}}
-  else if(view==='caps'){h.textContent='Abilities, honestly';
-   const j=await (await fetch('/api/capabilities')).json();
-   const section=(name,items)=>{const s=document.createElement('h2');s.textContent=name;panel.appendChild(s);
-    items.forEach(c=>card(c.name,c.detail));};
-   section('Live now',j.live);section('Needs your account or a decision',j.needs_account_or_decision);
-   section('Not built',j.not_built);}
- }catch(e){card('Could not load','Try again in a moment.');}}
-document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
- document.querySelectorAll('nav a').forEach(x=>x.classList.remove('on'));a.classList.add('on');
- const v=a.dataset.view;
- if(['goals','memory','caps','feed','ideas','rooms','account'].includes(v))showPanel(v);
- else{showChat();
-  if(v==='search'){inp.value='Search for ';inp.focus();}
-  else inp.focus();}});
-document.getElementById('mic').onclick=()=>{
- const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!SR){add('Voice input is not supported in this browser. Type instead.','ai');return;}
- const rec=new SR();rec.lang='en-US';
- rec.onresult=async e=>{const t=e.results[0][0].transcript;showChat();const reply=await send(t);
-  if(reply)speechSynthesis.speak(new SpeechSynthesisUtterance(reply));};
- rec.start();};
+ reader.onload=()=>{an.style.display='none';send(inp.value.trim(),{name:f.name,data_base64:String(reader.result).split(',')[1]});inp.value=''};
+ reader.readAsDataURL(f);fileInput.value=''};
+document.getElementById('mic').onclick=()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){addMsg('Voice input is not supported in this browser. Type instead, or open Dovaria AI in Chrome.','ai');return}
+ const rec=new SR();rec.lang='en-US';inp.placeholder='Listening...';
+ rec.onresult=async e=>{inp.placeholder='Talk to Dovaria AI';const reply=await send(e.results[0][0].transcript);
+  if(reply&&window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance(reply.slice(0,600)))};
+ rec.onerror=()=>{inp.placeholder='Talk to Dovaria AI';addMsg('I did not catch that. Tap Voice and try again, or type it.','ai')};
+ rec.start()};
+/* ---------- Search ---------- */
+function showSearch(){wrap.innerHTML=head('Talk','Search','Real web search through free routes, relevance filtered. Junk is refused, sources stay attached.')+
+ '<div class="card"><form class="inline" id="sf"><input id="sq" placeholder="What should I look up?" autocomplete="off"><button class="btn">Search</button></form>'+
+ '<div class="chips">'+['AI news today','Solana perps funding explained','QNX 8.0 developer challenge','Southfield Michigan weather this week'].map(s=>'<button class="chip" data-q="'+esc(s)+'">'+esc(s)+'</button>').join('')+'</div></div><div id="sresults"></div>';
+ const run=async q=>{if(!q)return;const box=document.getElementById('sresults');
+  box.innerHTML='<div class="card typing"><i></i><i></i><i></i> Searching the open web</div>';
+  try{const j=await post('/talk',{message:'search for '+q});
+   box.innerHTML='<div class="card"><div class="meta">Results · via '+esc(j.route||'search')+'</div><div style="white-space:pre-wrap;margin-top:8px">'+linkify(j.reply)+'</div>'+
+   '<div class="row"><button class="btn ghost small" id="sask">Ask Dovaria about this</button></div></div>';
+   document.getElementById('sask').onclick=()=>send('About those search results for "'+q+'", what matters most?')}
+  catch(e){box.innerHTML='<div class="card empty"><h3>Search did not answer</h3><span class="muted">'+esc(e.message)+'</span></div>'}};
+ document.getElementById('sf').onsubmit=e=>{e.preventDefault();run(document.getElementById('sq').value.trim())};
+ wrap.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{document.getElementById('sq').value=b.dataset.q;run(b.dataset.q)});
+ document.getElementById('sq').focus()}
+/* ---------- Feed ---------- */
+async function showFeed(){loading('Feed');
+ try{const j=await api('/api/feed/home?person_id='+encodeURIComponent(person));
+  let h=head('Yours','Feed','Your tower briefing: weather, open loops, recent activity, and a feed you can steer. Generated from your own data, never invented.');
+  if(j.weather)h+='<div class="card"><div class="meta">Weather · '+esc(j.weather.place)+'</div><h3 class="serif" style="font-size:24px">'+esc(j.weather.summary)+'</h3><span class="muted">'+esc(j.weather.detail)+'</span></div>';
+  else h+='<div class="card empty"><div class="meta">Weather</div><h3>Where should I watch the sky?</h3><span class="muted">Set your place once and every Feed opens with its weather.</span><form class="inline" id="locf" style="margin-top:11px"><input id="loc" placeholder="City, for example Southfield"><button class="btn small">Set place</button></form></div>';
+  h+='<div class="card"><div class="meta">Feed prompt</div><h3>Steer your feed</h3><span class="muted">Tell it what to carry. Generating builds a real card from your loops, memory, ideas, and weather.</span>'+
+   '<textarea id="fprompt" rows="2" placeholder="For example: overnight changes, my open loops, one idea worth pushing">'+esc(j.prompt||'')+'</textarea>'+
+   '<div class="row"><button class="btn small" id="fgen">Generate feed card</button><span class="muted" id="fgenstate"></span></div></div>';
+  if(j.open_loops.length)h+='<div class="card"><div class="meta">Open loops · '+j.open_loops.length+'</div>'+
+   j.open_loops.map(t=>'<h3>'+esc(t.title)+'</h3><span class="pill open">'+esc(t.kind)+' · open</span>'+(t.due_at?' <span class="pill">due '+esc(when(t.due_at))+'</span>':'')).join('<hr style="border-color:var(--line);opacity:.4">')+
+   '<div class="row"><button class="btn ghost small" onclick="go(\'goals\')">Work the loops</button></div></div>';
+  if(j.ideas.length)h+='<div class="card"><div class="meta">Ideas worth pushing</div>'+j.ideas.map(i=>'<h3>'+esc(i.title)+'</h3><span class="muted">'+esc(i.body||'')+'</span>').join('')+
+   '<div class="row"><button class="btn ghost small" onclick="go(\'ideas\')">Open Ideas</button></div></div>';
+  if(j.notifications.length)h+='<div class="card"><div class="meta">Recent activity</div>'+j.notifications.map(n=>'<h3>'+esc(n.title)+'</h3><span class="muted">'+esc(n.body||'')+' · '+esc(when(n.created_at))+'</span>').join('')+
+   '<div class="row"><button class="btn ghost small" id="seen">Mark seen</button></div></div>';
+  h+='<div class="viewhead" style="margin-top:22px"><h2 style="font-size:24px">Feed cards</h2></div>';
+  h+=j.items.length?j.items.map(i=>'<article class="card"><div class="meta">'+esc(i.source||'Feed')+' · '+esc(when(i.created_at))+'</div><h3>'+esc(i.title)+'</h3><div class="muted" style="white-space:pre-wrap">'+linkify(i.body||'')+'</div></article>').join('')
+   :'<div class="card empty"><h3>No cards yet, and that is honest</h3><span class="muted">Generate one above, or add the first card yourself below. Nothing here is prefilled with fake news.</span></div>';
+  h+='<div class="card"><div class="meta">Add a card</div><input id="ft" placeholder="Title"><textarea id="fb" rows="2" placeholder="What should this card carry?"></textarea><div class="row"><button class="btn small" id="fadd">Add to feed</button></div></div>';
+  wrap.innerHTML=h;
+  const locf=document.getElementById('locf');
+  if(locf)locf.onsubmit=async e=>{e.preventDefault();await post('/api/feed/location',{place:document.getElementById('loc').value});showFeed()};
+  document.getElementById('fgen').onclick=async()=>{const st=document.getElementById('fgenstate');st.textContent='Generating from your tower...';
+   try{await post('/api/feed/generate',{prompt:document.getElementById('fprompt').value});showFeed()}
+   catch(e){st.textContent='Could not generate: '+e.message}};
+  const seen=document.getElementById('seen');if(seen)seen.onclick=async()=>{await post('/api/notifications/seen',{});showFeed()};
+  document.getElementById('fadd').onclick=async()=>{const t=document.getElementById('ft').value.trim();if(!t)return;
+   await post('/api/feed',{title:t,body:document.getElementById('fb').value});showFeed()};
+ }catch(e){fail(e)}}
+/* ---------- Ideas ---------- */
+async function showIdeas(){loading('Ideas');
+ try{const j=await api('/api/ideas?person_id='+encodeURIComponent(person));
+  let h=head('Yours','Ideas','Fragments worth keeping. Each one can be pushed into chat and expanded into the full thing.');
+  h+='<div class="card"><div class="meta">Capture</div><input id="it" placeholder="The idea, in one line"><textarea id="ib" rows="2" placeholder="Why it matters, what it could become (optional)"></textarea><div class="row"><button class="btn small" id="iadd">Keep this idea</button></div></div>';
+  h+=j.items.length?'<div class="grid">'+j.items.map(i=>'<article class="card"><div class="meta">Idea · '+esc(when(i.created_at))+'</div><h3>'+esc(i.title)+'</h3><span class="muted">'+esc(i.body||'No detail yet. Push it and I will expand it.')+'</span>'+
+   '<div class="row"><span class="pill '+(i.status==='open'?'open':'')+'">'+esc(i.status)+'</span>'+
+   '<button class="btn small" data-push="'+i.id+'">Expand it</button>'+
+   (i.status==='open'?'<button class="btn ghost small" data-done="'+i.id+'">Done</button>':'')+'</div></article>').join('')+'</div>'
+   :'<div class="card empty"><h3>No ideas kept yet</h3><span class="muted">Your first fragment goes above. Or say it in chat and I will keep it here.</span></div>';
+  wrap.innerHTML=h;
+  document.getElementById('iadd').onclick=async()=>{const t=document.getElementById('it').value.trim();if(!t)return;
+   await post('/api/ideas',{title:t,body:document.getElementById('ib').value});showIdeas()};
+  wrap.querySelectorAll('[data-push]').forEach(b=>b.onclick=()=>{const i=j.items.find(x=>x.id==b.dataset.push);
+   send('Expand this idea into a full plan with next steps: '+i.title+(i.body?'. '+i.body:''))});
+  wrap.querySelectorAll('[data-done]').forEach(b=>b.onclick=async()=>{await post('/api/ideas/'+b.dataset.done+'/status',{status:'done'});showIdeas()});
+ }catch(e){fail(e)}}
+/* ---------- Goals ---------- */
+async function showGoals(){loading('Goals');
+ try{const j=await api('/api/tasks?person_id='+encodeURIComponent(person));
+  const open=j.tasks.filter(t=>t.status==='open'),closed=j.tasks.filter(t=>t.status!=='open');
+  const pct=j.tasks.length?Math.round(closed.length/j.tasks.length*100):0;
+  let h=head('Yours','Goals','Tracked loops. Done means proof, not effort. A missed loop stays visible until you close or kill it.');
+  h+='<div class="card"><div class="meta">Closure</div><h3>'+closed.length+' closed · '+open.length+' open</h3><div class="progress"><i style="width:'+pct+'%"></i></div><span class="muted">'+(open.length?'Next step: close the oldest open loop below, with proof.':'Nothing open. Set the next loop below.')+'</span></div>';
+  h+='<div class="card"><div class="meta">New loop</div><form class="inline" id="gf"><input id="gt" placeholder="What must get closed?"><select id="gk" style="width:auto"><option value="goal">Goal</option><option value="task">Task</option></select><button class="btn small">Add</button></form></div>';
+  h+=open.length?open.map(t=>'<article class="card"><div class="meta">'+esc(t.kind)+' · open'+(t.due_at?' · due '+esc(when(t.due_at)):'')+'</div><h3>'+esc(t.title)+'</h3>'+
+   '<span class="muted">Next step: do the smallest real move, then close it with proof.</span>'+
+   '<form class="inline" data-close="'+t.id+'" style="margin-top:11px"><input placeholder="Proof it is done"><button class="btn small">Close with proof</button></form>'+
+   '<div class="row"><button class="btn ghost small" data-ask="'+t.id+'">Ask Dovaria how</button><button class="btn ghost small" data-del="'+t.id+'">Delete</button></div></article>').join('')
+   :'<div class="card empty"><h3>No open loops</h3><span class="muted">That is a clean tower. Add one goal above when you are ready.</span></div>';
+  if(closed.length)h+='<div class="viewhead" style="margin-top:22px"><h2 style="font-size:24px">Closed</h2></div>'+
+   closed.map(t=>'<article class="card"><div class="meta">'+esc(t.kind)+' · '+esc(t.status)+'</div><h3>'+esc(t.title)+'</h3><span class="muted">'+esc(t.proof||t.detail||'')+'</span></article>').join('');
+  wrap.innerHTML=h;
+  document.getElementById('gf').onsubmit=async e=>{e.preventDefault();const t=document.getElementById('gt').value.trim();if(!t)return;
+   await post('/api/tasks',{title:t,kind:document.getElementById('gk').value});showGoals()};
+  wrap.querySelectorAll('[data-close]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();
+   const proof=f.querySelector('input').value.trim();if(!proof){f.querySelector('input').focus();return}
+   await post('/api/tasks/'+f.dataset.close+'/complete',{proof});showGoals()});
+  wrap.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+   await api('/api/tasks/'+b.dataset.del+'?person_id='+encodeURIComponent(person),{method:'DELETE'});showGoals()});
+  wrap.querySelectorAll('[data-ask]').forEach(b=>b.onclick=()=>{const t=open.find(x=>x.id==b.dataset.ask);
+   send('Help me close this loop with the smallest real next step: '+t.title)});
+ }catch(e){fail(e)}}
+/* ---------- Memory ---------- */
+async function showMemory(){loading('Memory');
+ try{const j=await api('/api/memory?person_id='+encodeURIComponent(person));
+  let h=head('Yours','Memory','What I hold for you, and only you. Organized, searchable, exportable, forgettable one by one.');
+  h+='<div class="card"><div class="meta">Remember</div><form class="inline" id="mf"><input id="mt" placeholder="Remember that..."><button class="btn small">Keep it</button></form>'+
+   '<input id="mq" placeholder="Search your memory" style="margin-top:10px"></div><div id="mlist"></div>';
+  h+='<div class="card"><div class="meta">Your copy</div><h3>Export everything</h3><span class="muted">Memory and loops, as one JSON file you own.</span><div class="row"><button class="btn ghost small" id="mexp">Export JSON</button></div></div>';
+  wrap.innerHTML=h;
+  const render=q=>{const items=j.memories.filter(m=>!q||(m.text+' '+m.kind).toLowerCase().includes(q.toLowerCase()));
+   document.getElementById('mlist').innerHTML=items.length?'<div class="grid">'+items.map(m=>'<article class="card"><div class="meta">'+esc(m.kind)+'</div><h3 style="font-size:14.5px">'+esc(m.text)+'</h3>'+
+    '<div class="row"><button class="btn ghost small" data-forget="'+m.id+'">Forget this</button></div></article>').join('')+'</div>'
+    :'<div class="card empty"><h3>'+(q?'Nothing matches that search':'Nothing stored yet')+'</h3><span class="muted">'+(q?'Try fewer words.':'Tell me one true thing above and I will keep it for you only.')+'</span></div>';
+   wrap.querySelectorAll('[data-forget]').forEach(b=>b.onclick=async()=>{
+    await api('/api/memory/'+b.dataset.forget+'?person_id='+encodeURIComponent(person),{method:'DELETE'});showMemory()})};
+  render('');
+  document.getElementById('mq').oninput=e=>render(e.target.value);
+  document.getElementById('mf').onsubmit=async e=>{e.preventDefault();const t=document.getElementById('mt').value.trim();if(!t)return;
+   await post('/api/memory',{text:t});showMemory()};
+  document.getElementById('mexp').onclick=()=>{window.location='/api/memory/export?person_id='+encodeURIComponent(person)};
+ }catch(e){fail(e)}}
+/* ---------- Rooms ---------- */
+async function showRooms(){loading('Rooms');
+ try{const j=await api('/api/rooms?person_id='+encodeURIComponent(person));
+  let h=head('Together','Rooms','Group spaces inside the tower. Create one, share its invite code, and talk there. Each person keeps their own memory outside the room.');
+  h+='<div class="grid"><div class="card"><div class="meta">Start</div><h3>Create a room</h3><form class="inline" id="rc"><input id="rn" placeholder="Room name"><button class="btn small">Create</button></form></div>'+
+   '<div class="card"><div class="meta">Join</div><h3>Have an invite code?</h3><form class="inline" id="rj"><input id="ri" placeholder="Invite code"><button class="btn small">Join</button></form><span class="muted" id="rjerr"></span></div></div><div id="rlist"></div>';
+  wrap.innerHTML=h;
+  const list=document.getElementById('rlist');
+  if(!j.items.length)list.innerHTML='<div class="card empty"><h3>No rooms yet</h3><span class="muted">Create the first one above. You will get an invite code to share with whoever belongs in it.</span></div>';
+  for(const r of j.items){const m=await api('/api/rooms/'+r.id+'/messages?person_id='+encodeURIComponent(person));
+   const d=document.createElement('article');d.className='card';
+   d.innerHTML='<div class="meta">Room</div><h3 class="serif" style="font-size:21px">'+esc(r.name)+'</h3>'+
+    '<span class="pill">Invite code: '+esc(r.invite_code)+'</span> <button class="btn ghost small" data-copy="'+esc(r.invite_code)+'">Copy code</button>'+
+    '<div style="margin-top:12px">'+((m.items||[]).length?m.items.map(x=>'<div class="msg ai" style="max-width:100%"><b>'+esc(x.display||'Member')+'</b><br>'+esc(x.text)+'<div class="route">'+esc(when(x.created_at))+'</div></div>').join('')
+     :'<span class="muted">Quiet so far. Say the first thing below.</span>')+'</div>'+
+    '<form class="inline" data-post="'+r.id+'" style="margin-top:11px"><input placeholder="Message this room"><button class="btn small">Post</button></form>';
+   list.appendChild(d)}
+  document.getElementById('rc').onsubmit=async e=>{e.preventDefault();const n=document.getElementById('rn').value.trim();if(!n)return;
+   await post('/api/rooms',{name:n});showRooms()};
+  document.getElementById('rj').onsubmit=async e=>{e.preventDefault();
+   try{await post('/api/rooms/join',{invite_code:document.getElementById('ri').value.trim()});showRooms()}
+   catch(err){document.getElementById('rjerr').textContent=err.message}};
+  wrap.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'});
+  wrap.querySelectorAll('[data-post]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();
+   const t=f.querySelector('input').value.trim();if(!t)return;
+   await post('/api/rooms/'+f.dataset.post+'/messages',{text:t});showRooms()});
+ }catch(e){fail(e)}}
+/* ---------- Account ---------- */
+async function showAccount(){loading('Account');
+ try{const me=await api('/api/me');
+  let h=head('System','Account','Your place in the tower. Guest data moves into your account when you create one.');
+  if(me.user){h+='<div class="card"><div class="meta">Signed in</div><h3>'+esc(me.user.email)+'</h3>'+
+    '<span class="pill open">Storage: '+esc(me.platform.storage)+(me.platform.durable?' · durable':' · ephemeral')+'</span> '+
+    '<span class="pill">Push: '+(me.platform.push_configured?'configured':'not configured')+'</span>'+
+    '<div class="row"><button class="btn small" id="push">Enable notifications</button><button class="btn ghost small" id="out">Sign out</button></div></div>'}
+  else{h+='<div class="card"><div class="meta">Guest</div><h3>You are a guest in this browser</h3><span class="muted">Create an account and your guest memory, loops, and rooms move with you. Nothing is shared with anyone else.</span>'+
+    '<input id="ae" type="email" placeholder="Email" autocomplete="email"><input id="ap" type="password" placeholder="Password, 8 characters or more" autocomplete="current-password">'+
+    '<div class="row"><button class="btn small" id="reg">Create account</button><button class="btn ghost small" id="login">Sign in</button><span class="muted" id="aerr"></span></div></div>'}
+  h+='<div class="card"><div class="meta">Hard lines</div><h3>What never happens here</h3><span class="muted">Free routes only. Nobody else\u2019s private access is duplicated into Dovaria AI. Each person connects only their own accounts. Sending, paying, signing, and deploying need an explicit go.</span></div>';
+  wrap.innerHTML=h;
+  const auth=path=>async()=>{try{await post(path,{email:document.getElementById('ae').value,password:document.getElementById('ap').value,guest_person_id:person});showAccount()}
+   catch(e){document.getElementById('aerr').textContent=e.message}};
+  const reg=document.getElementById('reg');if(reg){reg.onclick=auth('/api/auth/register');document.getElementById('login').onclick=auth('/api/auth/login')}
+  const out=document.getElementById('out');if(out)out.onclick=async()=>{await post('/api/auth/logout',{});showAccount()};
+  const push=document.getElementById('push');if(push)push.onclick=enablePush;
+ }catch(e){fail(e)}}
+/* ---------- Abilities ---------- */
+const EXAMPLES={'Chat with memory':'Help me plan tomorrow','Voice in and out':'Tap Voice in chat','Image generation':'Draw a tower at night','Web search':'Search for AI news today','Read public pages':'Read https://example.com','Documents':'Make a document about my week','Calculator and data tools':'Calculate 17*25+9','Tasks, goals, reminders':'Add goal: finish one thing','Weather, places, maps':'Weather in Southfield','Office files':'Make a spreadsheet of my budget','Code execution':'Run python: print(17+25)','Group rooms':'Open Rooms and create one','Feed, ideas, tracking':'Open Feed and generate a card'};
+async function showCaps(){loading('Abilities');
+ try{const j=await api('/api/capabilities');
+  let h=head('System','Abilities','Plain language. What you can ask for now, what needs your own account or a decision, and what is honestly not built.');
+  h+='<div class="card"><form class="inline"><input id="cq" placeholder="Search abilities, for example weather or documents"></form></div><div id="clist"></div>';
+  wrap.innerHTML=h;
+  const groups=[['Ask me now',j.live,'open'],['Needs your account or a decision',j.needs_account_or_decision,''],['Not built yet',j.not_built,'']];
+  const render=q=>{document.getElementById('clist').innerHTML=groups.map(([name,items,cls])=>{
+   const shown=items.filter(c=>!q||(c.name+' '+c.detail).toLowerCase().includes(q.toLowerCase()));
+   if(!shown.length)return '';
+   return '<div class="viewhead" style="margin:20px 2px 10px"><h2 style="font-size:23px">'+esc(name)+'</h2></div><div class="grid">'+
+    shown.map(c=>'<article class="card"><span class="pill '+cls+'">'+esc(name)+'</span><h3>'+esc(c.name)+'</h3><span class="muted">'+esc(c.detail)+'</span>'+
+    (EXAMPLES[c.name]?'<div class="row"><button class="btn ghost small" data-try="'+esc(EXAMPLES[c.name])+'">Try: '+esc(EXAMPLES[c.name])+'</button></div>':'')+'</article>').join('')+'</div>'}).join('')+
+   '<div class="card"><div class="meta">Hard lines</div>'+(j.hard_lines||[]).map(x=>'<span class="pill">'+esc(x)+'</span> ').join('')+'</div>';
+   wrap.querySelectorAll('[data-try]').forEach(b=>b.onclick=()=>{const t=b.dataset.try;
+    if(t.startsWith('Open '))go(t.includes('Feed')?'feed':'rooms');else if(t.startsWith('Tap '))go('chat');else send(t)})};
+  render('');
+  document.getElementById('cq').oninput=e=>render(e.target.value);
+ }catch(e){fail(e)}}
+/* ---------- shell ---------- */
 let deferred;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;
- document.getElementById('install').style.display='block';});
-document.getElementById('install').onclick=async()=>{if(deferred){deferred.prompt();await deferred.userChoice;deferred=null;}};
-async function enablePush(){
- try{
-  const me=await (await fetch('/api/me')).json();
-  if(!me.platform.vapid_public_key){add('Push is not configured on the server yet.','ai');return;}
+ document.getElementById('install').style.display='block'});
+document.getElementById('install').onclick=async()=>{if(deferred){deferred.prompt();await deferred.userChoice;deferred=null}};
+async function enablePush(){try{const me=await api('/api/me');
+  if(!me.platform.vapid_public_key){addMsg('Push is not configured on the server yet.','ai');return}
   const reg=await navigator.serviceWorker.register('/sw.js');
-  const perm=await Notification.requestPermission();
-  if(perm!=='granted'){add('Notification permission was not granted.','ai');return;}
+  if(await Notification.requestPermission()!=='granted'){addMsg('Notification permission was not granted.','ai');return}
   const key=Uint8Array.from(atob(me.platform.vapid_public_key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
   const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
-  await fetch('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({person_id:person,subscription:sub.toJSON()})});
-  add('Notifications enabled on this device.','ai');
- }catch(e){add('Could not enable notifications: '+e.message,'ai');}}
-if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}
-add("Dovaria AI here. Talk, tap Voice, attach a file, or ask me to draw, search, calculate, or make a document.",'ai');
+  await post('/api/push/subscribe',{subscription:sub.toJSON()});
+  addMsg('Notifications enabled on this device.','ai')}
+ catch(e){addMsg('Could not enable notifications: '+e.message,'ai')}}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+api('/health').then(j=>{document.getElementById('statustext').textContent='Tower awake · build '+j.build})
+ .catch(()=>{document.getElementById('statustext').textContent='Tower waking, free host'});
 const welcome=document.getElementById('welcome');
 if(sessionStorage.getItem('dovaria_entered'))welcome.style.display='none';
-document.getElementById('enter').onclick=()=>{sessionStorage.setItem('dovaria_entered','1');welcome.classList.add('gone');setTimeout(()=>welcome.style.display='none',450);inp.focus();};
-
+document.getElementById('enter').onclick=()=>{sessionStorage.setItem('dovaria_entered','1');
+ welcome.classList.add('gone');setTimeout(()=>welcome.style.display='none',450);inp.focus()};
+go('chat');
 </script></body></html>
 """
 
@@ -351,6 +501,80 @@ self.addEventListener('notificationclick', e => {
 """
 
 
+
+def _memory_kind(person, kind):
+    prefix = kind + ": "
+    for m in AGENT.memory.recall(person, limit=200):
+        if m["text"].startswith(prefix):
+            return m["text"][len(prefix):]
+    return ""
+
+
+def _weather_card(place):
+    if not place:
+        return None
+    try:
+        from .services import weather
+        w = weather(place)
+        if isinstance(w, dict):
+            summary = str(w.get("summary") or w.get("condition") or
+                          w.get("description") or "Weather checked")
+            detail = str(w.get("detail") or w.get("text") or
+                         ", ".join(f"{k}: {v}" for k, v in w.items()
+                                   if k not in ("summary", "place")))
+        else:
+            summary, detail = str(w)[:160], ""
+        return {"place": place, "summary": summary[:220],
+                "detail": detail[:600]}
+    except Exception:
+        return {"place": place,
+                "summary": "Weather could not be checked just now",
+                "detail": "The free weather route did not answer. "
+                          "Your place is saved; the next Feed open retries."}
+
+
+def _feed_home(person):
+    tasks = AGENT.tasks.list_all(person)
+    return {
+        "weather": _weather_card(_memory_kind(person, "location")),
+        "prompt": _memory_kind(person, "feed_prompt"),
+        "open_loops": [t for t in tasks if t["status"] == "open"][:6],
+        "ideas": [i for i in PLATFORM.list_simple("ideas", person)
+                  if i.get("status") == "open"][:4],
+        "notifications": PLATFORM.notifications(person)[:6],
+        "items": PLATFORM.list_simple("feed_items", person),
+    }
+
+
+def _generate_feed_card(person, prompt):
+    prompt = (prompt or "").strip()[:500]
+    if prompt:
+        AGENT.memory.remember(person, "preference", "feed_prompt: " + prompt)
+    home = _feed_home(person)
+    lines = []
+    if prompt:
+        lines.append(f"Steered by: {prompt}")
+    if home["weather"]:
+        lines.append(f"Weather in {home['weather']['place']}: "
+                     f"{home['weather']['summary']}. "
+                     f"{home['weather']['detail']}".strip())
+    if home["open_loops"]:
+        lines.append("Open loops: " + "; ".join(
+            t["title"] for t in home["open_loops"]))
+    else:
+        lines.append("Open loops: none. The tower is clean.")
+    if home["ideas"]:
+        lines.append("Ideas worth pushing: " + "; ".join(
+            i["title"] for i in home["ideas"]))
+    if home["notifications"]:
+        lines.append("Recent activity: " + "; ".join(
+            n["title"] for n in home["notifications"][:4]))
+    body = "\n".join(lines)
+    fid = PLATFORM.add_feed(person, "Tower briefing", body,
+                            source="Generated feed")
+    return {"id": fid, "title": "Tower briefing", "body": body}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "DovariaAI/1.0"
 
@@ -391,6 +615,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/me":
             user = PLATFORM.user_for_token(_cookie_token(self))
             self._json({"user": user, "platform": PLATFORM.status()})
+        elif path == "/api/feed/home":
+            self._json(_feed_home(person))
         elif path == "/api/feed":
             self._json({"items": PLATFORM.list_simple("feed_items", person)})
         elif path == "/api/ideas":
@@ -538,6 +764,38 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"id": sid, "push": PLATFORM.status()})
             except ValueError as exc:
                 self._json({"error": str(exc)}, 400)
+            return
+        if self.path == "/api/feed/generate":
+            self._json(_generate_feed_card(person, str(data.get("prompt", ""))), 201)
+            return
+        if self.path == "/api/feed/location":
+            place = str(data.get("place", "")).strip()[:120]
+            if not place:
+                self._json({"error": "place required"}, 400); return
+            AGENT.memory.remember(person, "preference", "location: " + place)
+            self._json({"place": place, "weather": _weather_card(place)}, 201)
+            return
+        if self.path == "/api/memory":
+            text = str(data.get("text", "")).strip()[:1000]
+            if not text:
+                self._json({"error": "text required"}, 400); return
+            self._json({"id": AGENT.memory.remember(person, "fact", text)}, 201)
+            return
+        m_task = re.match(r"^/api/tasks/(\d+)/complete$", self.path)
+        if m_task:
+            proof = str(data.get("proof", "")).strip()[:1000]
+            if not proof:
+                self._json({"error": "Done means proof. Say what proves it."}, 400); return
+            ok = AGENT.tasks.complete(person, int(m_task.group(1)), proof)
+            self._json({"completed": ok}, 200 if ok else 404)
+            return
+        m_idea = re.match(r"^/api/ideas/(\d+)/status$", self.path)
+        if m_idea:
+            try:
+                ok = PLATFORM.set_simple_status("ideas", person, int(m_idea.group(1)), str(data.get("status", "open")))
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400); return
+            self._json({"updated": ok}, 200 if ok else 404)
             return
         if self.path in ("/api/feed", "/api/ideas", "/api/tracking"):
             kind = self.path.rsplit("/", 1)[1]
