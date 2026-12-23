@@ -122,13 +122,31 @@ DRAFT_TIMEOUT_S = 35
 # Retry route: a named non-reasoning free model (verified on OpenRouter's
 # public model list Dec 22, 2026). Zero-pay lock: only openrouter/free or
 # a model id ending in :free may ever run.
-OPENROUTER_RETRY_MODEL = "google/gemma-4-26b-a4b-it:free"
-RETRY_SYSTEM_BRAIN = (
-    "You are Dovaria AI, a sharp, loyal live agent. Answer the person "
-    "directly in plain full sentences. Separate verified fact, inference, "
-    "and unknown where it matters. Never invent facts, prices, or dates. "
-    "No flattery, no lecturing."
+# Rotation verified against OpenRouter public /models Dec 22, 2026
+# (14 :free ids, all $0 prompt/completion). Named instruct models first:
+# the openrouter/free router sometimes lands on reasoning models that
+# burn the token budget thinking and return empty content, or stall.
+# Live diag Dec 22 evening: 10/12 ordinary prompts answered, failures
+# took 13s and 37s. Short per-attempt caps + fall-through fix that.
+OPENROUTER_MODELS = (
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "z-ai/glm-5.3:free",
+    "liquid/lfm-3-1.7b:free",
+    "openrouter/free",
 )
+OPENROUTER_RETRY_MODEL = OPENROUTER_MODELS[1]
+ATTEMPT_TIMEOUT_S = 11
+SHORT_SYSTEM_BRAIN = (
+    "You are Dovaria AI, a sharp, loyal live agent with your own memory "
+    "and tools. Answer first in plain full sentences, expand fragments "
+    "into the concrete thing yourself, separate fact, inference, and "
+    "unknown where it matters, never invent facts, prices, eligibility, "
+    "or dates, and never flatter or lecture. Send, submit, pay, sign, "
+    "and deploy steps need the person's explicit go."
+)
+RETRY_SYSTEM_BRAIN = SHORT_SYSTEM_BRAIN
 log = logging.getLogger("dovaria.brain")
 if not log.handlers:
     _handler = logging.StreamHandler(sys.stderr)
@@ -207,11 +225,17 @@ def _is_free_openrouter_model(model: str) -> bool:
 
 def _content_text(content) -> str:
     if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, list):  # some providers return content parts
-        parts = [p.get("text", "") for p in content if isinstance(p, dict)]
-        return "".join(parts).strip()
-    return ""
+        text = content
+    elif isinstance(content, list):  # some providers return content parts
+        text = "".join(p.get("text", "") for p in content
+                       if isinstance(p, dict))
+    else:
+        return ""
+    # Reasoning models sometimes inline <think>...</think>; never ship it.
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I)
+    text = re.sub(r"^.*?</think>", "", text, flags=re.S | re.I) \
+        if "</think>" in text else text
+    return text.strip()
 
 
 def _openrouter_call(system: str, prompt: str, temperature: float,
@@ -317,35 +341,34 @@ def _call(model: str, system: str, prompt: str, temperature: float,
     if budget <= 1:
         raise RuntimeError("No free route answered within the time budget. "
                            + "; ".join(errors or ["deadline reached"]))
-    # First attempt gets 60% of the budget; the rest is held for one
-    # retry if the free router returns empty content or a transient
-    # error. A healthy first answer (the common case) is unaffected.
-    first_budget = max(8.0, budget * 0.6) if budget > 14 else budget
-    try:
-        return _openrouter_call(system, prompt, temperature,
-                                first_budget, max_tokens), "openrouter"
-    except (EmptyReplyError, TransientRouteError) as exc:
-        errors.append(f"openrouter: {type(exc).__name__}")
-        log.warning("openrouter first attempt failed (%s); retrying once "
-                    "on %s with simplified prompt",
-                    type(exc).__name__, OPENROUTER_RETRY_MODEL)
-    except Exception as exc:  # auth/config errors: retrying cannot help
-        errors.append(f"openrouter: {type(exc).__name__}")
-        raise RuntimeError("No free route answered. " + "; ".join(errors)) from exc
-    retry_budget = remaining()
-    if retry_budget <= 2:
-        raise RuntimeError("No free route answered within the time budget. "
-                           + "; ".join(errors))
-    # Simplified prompt only for the main draft; critic/revise retries
-    # keep their own system instructions and just change model.
-    retry_system = RETRY_SYSTEM_BRAIN if system == SYSTEM_BRAIN else system
-    try:
-        return _openrouter_call(retry_system, prompt, temperature,
-                                retry_budget, max_tokens,
-                                model=OPENROUTER_RETRY_MODEL), "openrouter"
-    except Exception as exc:
-        errors.append(f"openrouter-retry: {type(exc).__name__}")
-        log.warning("openrouter retry failed (%s)", type(exc).__name__)
+    # Fall through the free rotation: each attempt gets a short cap so
+    # an empty/stalling model cannot eat the deadline. Only exhausting
+    # every model (or the deadline) produces offline. Auth/config
+    # errors stop immediately: rotating cannot fix a bad key.
+    draft_system = system
+    for idx, or_model in enumerate(OPENROUTER_MODELS):
+        budget = remaining()
+        if budget <= 2:
+            break
+        attempts_left = len(OPENROUTER_MODELS) - idx
+        attempt_budget = min(ATTEMPT_TIMEOUT_S, timeout, budget)
+        if attempts_left > 1:
+            # Keep at least ~6s for each later attempt.
+            attempt_budget = min(attempt_budget,
+                                 max(6.0, budget - 6.0 * (attempts_left - 1)))
+        try:
+            return _openrouter_call(draft_system, prompt, temperature,
+                                    attempt_budget, max_tokens,
+                                    model=or_model), "openrouter"
+        except (EmptyReplyError, TransientRouteError) as exc:
+            errors.append(f"{or_model}: {type(exc).__name__}")
+            log.warning("openrouter %s failed (%s); falling through",
+                        or_model, type(exc).__name__)
+            continue
+        except Exception as exc:  # auth/config: rotation cannot help
+            errors.append(f"{or_model}: {type(exc).__name__}")
+            raise RuntimeError("No free route answered. "
+                               + "; ".join(errors)) from exc
     raise RuntimeError("No free route answered. " + "; ".join(errors or ["no key connected"]))
 
 
@@ -380,7 +403,8 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
     started = time.monotonic()
     deadline = started + ANSWER_DEADLINE_S
     try:
-        draft, route = _call(model, SYSTEM_BRAIN, full_prompt, 0.3, transport,
+        draft_system = SYSTEM_BRAIN if needs_critic(prompt) else SHORT_SYSTEM_BRAIN
+        draft, route = _call(model, draft_system, full_prompt, 0.3, transport,
                              timeout=DRAFT_TIMEOUT_S,
                              max_tokens=DRAFT_MAX_TOKENS,
                              deadline=deadline)
