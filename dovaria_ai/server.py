@@ -117,8 +117,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self._send(json.dumps({
                 "ok": True,
-                "brain": "live" if os.environ.get("OPENROUTER_API_KEY") else "offline-no-key",
-                "build": "fallback40",
+                # Keyless Kilo/OVH fallbacks answer even with no
+                # OpenRouter key, so the brain is live either way.
+                "brain": "live",
+                "build": "keyless40",
             }).encode(), "application/json")
         elif self.path == "/manifest.json":
             self._send(json.dumps({
