@@ -5,7 +5,7 @@ services:
     name: dovaria-ai
     runtime: python
     plan: free
-    buildCommand: "true"
+    buildCommand: "pip install -r requirements.txt"
     startCommand: python3 app.py
     healthCheckPath: /health
     envVars:
@@ -20,4 +20,24 @@ services:
       - key: TAVILY_API_KEY
         sync: false
       - key: EXA_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: POLLINATIONS_API_KEY
+        sync: false
+      - key: CONNECTOR_ENCRYPTION_KEY
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: MICROSOFT_OAUTH_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_OAUTH_CLIENT_SECRET
         sync: false

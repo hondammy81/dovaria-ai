@@ -52,32 +52,69 @@ def capability_report() -> dict:
     live.append({"name": "Vision", "detail": "Uploaded images described "
                  "by Groq, then OpenRouter free, then Pollinations "
                  "keyless; the image goes to the provider that answers"})
-    needs_account = []
-    needs_account += [
-        {"name": "Email, calendar, contacts", "detail": "Each person "
-         "connects their own account; interface ready, nothing connected"},
-        {"name": "Durable storage", "detail": "Free host disk is ephemeral; "
-         "memory resets on restart until an external database is chosen"},
-        {"name": "Phone push reminders", "detail": "Needs web-push keys "
-         "and the person's notification permission"},
-        {"name": "Real accounts and sign-in", "detail": "Identity is a "
-         "browser-held id today; proper auth is an owner decision"},
-        {"name": "Background and scheduled work", "detail": "Needs a worker "
-         "process; interface ready, not running"},
-        {"name": "Maps, places, shopping, travel", "detail": "Need chosen "
-         "providers and, for booking, the person's own accounts"},
+    durable = bool(os.environ.get("DATABASE_URL"))
+    push = bool(os.environ.get("VAPID_PRIVATE_KEY"))
+    pollinations = bool(os.environ.get("POLLINATIONS_API_KEY"))
+    live += [
+        {"name": "Accounts and sign-in", "detail": "Email and password "
+         "(hashed), session cookie, guest data merges into the account"},
+        {"name": "Feed, ideas, tracking", "detail": "Per-person panels and "
+         "chat commands"},
+        {"name": "Group rooms", "detail": "Create a room, invite code, "
+         "members post and read"},
+        {"name": "Background jobs", "detail": "Scheduled checks and "
+         "reminders run in-process while the server is awake; results in "
+         "notifications and feed"},
+        {"name": "Parallel workers", "detail": "Say: parallel: <topic> for "
+         "three model workers (facts, risks, moves)"},
+        {"name": "Memory consolidation", "detail": "Say: consolidate memory"},
+        {"name": "Weather, places, maps", "detail": "Open-Meteo and "
+         "OpenStreetMap, free, no key"},
+        {"name": "Shopping, travel, food, tickets search", "detail":
+         "Search with links only; never books, buys, or pays"},
+        {"name": "Office files", "detail": "Create and read xlsx, docx, "
+         "pptx; read PDF text; OCR via vision on page images; "
+         "downloadable HTML app/page generator"},
+        {"name": "Code execution", "detail": "Python/JavaScript in the "
+         "Wandbox sandbox; code is sent to Wandbox; no local shell"},
+        {"name": "Avatar", "detail": "Via the free image route"},
+        {"name": "Vault and approvals", "detail": "Per-person encrypted "
+         "vault (your passphrase) and an approvals queue"},
+        {"name": "Transcription and voice notes", "detail":
+         "Groq Whisper and Orpheus when GROQ_API_KEY is set"
+         if groq else "Needs GROQ_API_KEY on the server"},
+        {"name": "Podcast", "detail": "Script plus Groq TTS audio when "
+         "the key is set" if groq else "Script only until GROQ_API_KEY is set"},
+    ]
+    needs_account = [
+        {"name": "Durable storage", "detail":
+         "Postgres via DATABASE_URL is configured" if durable else
+         "Set DATABASE_URL (free Postgres) so memory, accounts, and "
+         "rooms survive restarts; until then disk is ephemeral"},
+        {"name": "Phone push reminders", "detail":
+         "VAPID keys configured; enable notifications in Account" if push else
+         "Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY on the server, "
+         "then enable notifications in Account"},
+        {"name": "Email, calendar, contacts", "detail": "Per-user OAuth "
+         "connect flow is built (Google/Microsoft); needs the owner's "
+         "OAuth client id/secret and CONNECTOR_ENCRYPTION_KEY on the "
+         "server, then each person connects only their own account"},
+        {"name": "Video, music, image editing", "detail":
+         "Pollinations key configured" if pollinations else
+         "Needs a free POLLINATIONS_API_KEY on the server; no verified "
+         "keyless route"},
     ]
     not_built = [
-        {"name": "Video and music generation", "detail": "No verified free "
-         "route wired yet"},
         {"name": "Browser control and website actions", "detail": "Reads "
-         "public pages only; does not click, sign in, or submit"},
-        {"name": "Code execution and app building", "detail": "Refused by "
-         "design on a public endpoint; no arbitrary shell"},
+         "public pages only; does not click, sign in, or submit as you"},
+        {"name": "Its own computer and terminal", "detail": "No shell; "
+         "code runs only in the external Wandbox sandbox"},
         {"name": "Payments and wallet", "detail": "Never without the "
          "person's own explicit go and their own payment route"},
-        {"name": "Group chats and other agents", "detail": "Not built"},
-        {"name": "Transcription and podcasts", "detail": "Not built yet"},
+        {"name": "Calls and texts", "detail": "Needs a telephony provider "
+         "and number; not free, not built"},
+        {"name": "Health, home devices, photo library", "detail": "Need "
+         "device integrations each person grants; not built"},
     ]
     return {"live": live, "needs_account_or_decision": needs_account,
             "not_built": not_built,

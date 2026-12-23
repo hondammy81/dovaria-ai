@@ -16,11 +16,23 @@ DEFAULT_DB = Path(__file__).resolve().parents[2] / "output" / "dovaria-tasks.db"
 class TaskStore:
     def __init__(self, db_path: Path | str = DEFAULT_DB):
         self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self.pg = False
+        if str(db_path) == str(DEFAULT_DB) and os.environ.get("DATABASE_URL"):
+            from .platform import Database, _ConnAdapter
+            self._database = Database()
+            if self._database.kind == "postgres":
+                self.conn = _ConnAdapter(self._database)
+                self.pg = True
+            else:
+                self.db_path.parent.mkdir(parents=True, exist_ok=True)
+                self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        else:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        pk = "BIGSERIAL PRIMARY KEY" if self.pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
         self.conn.execute(
-            """CREATE TABLE IF NOT EXISTS tasks (
-                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+            f"""CREATE TABLE IF NOT EXISTS tasks (
+                   id {pk},
                    person_id TEXT NOT NULL,
                    title TEXT NOT NULL,
                    detail TEXT NOT NULL DEFAULT '',
@@ -32,10 +44,10 @@ class TaskStore:
         )
         self.conn.commit()
         # kind separates tasks from goals; added after first release.
-        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(tasks)")}
+        cols = set() if self.pg else {r[1] for r in self.conn.execute("PRAGMA table_info(tasks)")}
         if "kind" not in cols:
             self.conn.execute(
-                "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'")
+                ("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'task'" if self.pg else "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'"))
             self.conn.commit()
 
     def add(self, person_id: str, title: str, detail: str = "",

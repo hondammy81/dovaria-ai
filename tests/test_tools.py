@@ -140,7 +140,9 @@ def test_capabilities_honest_buckets():
     report = capability_report()
     assert report["live"] and report["not_built"]
     names = [c["name"] for c in report["not_built"]]
-    assert any("Video" in n for n in names)
+    assert any("Payments" in n for n in names)
+    needs = [c["name"] for c in report["needs_account_or_decision"]]
+    assert any("Video" in n for n in needs)
     assert EXTENSIONS.status()["connectors"] == []
 
 

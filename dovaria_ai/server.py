@@ -23,7 +23,8 @@ from .capabilities import EXTENSIONS, capability_report
 from .documents import get_artifact
 
 AGENT = DovariaAI()
-BUILD = "all4"
+PLATFORM = AGENT.platform
+BUILD = "all5"
 MAX_BODY = 6_000_000
 _RATE: dict[str, list[float]] = {}
 _RATE_LOCK = threading.Lock()
@@ -43,7 +44,7 @@ def _rate_ok(ip: str) -> bool:
         return True
 
 
-PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>Dovaria AI</title>\n<link rel="manifest" href="/manifest.json">\n<meta name="theme-color" content="#0d1117">\n<link rel="icon" href="/icon.svg" type="image/svg+xml">\n<style>\n:root{--ink:#0d1117;--panel:#131a22;--line:#22303d;--text:#e8eef4;--muted:#8fa3b3;--ember:#e2703a}\n*{box-sizing:border-box}\nbody{font-family:system-ui,-apple-system,sans-serif;margin:0;background:var(--ink);color:var(--text);display:flex;height:100dvh}\nnav{width:208px;flex:0 0 208px;border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px}\n.brand{display:flex;align-items:center;gap:8px;padding:4px 8px 14px;font-weight:700;letter-spacing:.03em}\n.brand .dot{width:22px;height:22px;border-radius:6px;background:var(--ember);color:#fff;display:grid;place-items:center;font-size:13px}\nnav a{display:flex;align-items:center;gap:9px;color:var(--muted);text-decoration:none;font-size:14px;padding:7px 8px;border-radius:8px;cursor:pointer}\nnav a:hover{background:var(--panel);color:var(--text)}\nnav a.on{color:var(--text);background:var(--panel)}\nnav a svg{width:16px;height:16px;flex:0 0 16px}\nnav .sp{flex:1}\nnav button{background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:7px 8px;font-size:13px;cursor:pointer;text-align:left}\nnav button:hover{color:var(--text);border-color:var(--ember)}\nmain{flex:1;display:flex;flex-direction:column;min-width:0}\n#log{flex:1;overflow:auto;padding:22px 18px;max-width:760px;width:100%;margin:0 auto}\n.msg{margin:8px 0;max-width:82%;padding:9px 13px;border-radius:13px;white-space:pre-wrap;line-height:1.45;font-size:15px;overflow-wrap:anywhere}\n.me{background:var(--ember);color:#fff;margin-left:auto}\n.ai{background:var(--panel)}\n.route{font-size:11px;color:var(--muted);margin:2px 4px 10px}\n.msg img{max-width:100%;border-radius:10px;display:block;margin-top:8px}\n.msg a{color:var(--ember)}\nform{display:flex;gap:8px;padding:12px 14px;max-width:760px;width:100%;margin:0 auto}\ninput[type=text]{flex:1;padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:15px;min-width:0}\ninput:focus{outline:none;border-color:var(--ember)}\nform button{padding:11px 15px;border-radius:11px;border:0;background:var(--ember);color:#fff;font-weight:600;cursor:pointer;font-size:14px}\nform button.ghost{background:var(--panel);color:var(--text);border:1px solid var(--line)}\n#panel{display:none;flex:1;overflow:auto;padding:22px 18px;max-width:760px;width:100%;margin:0 auto}\n#panel h2{font-size:17px;margin:4px 0 12px}\n#panel .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:8px 0;font-size:14px;line-height:1.5}\n#panel .card b{display:block}\n#panel .muted{color:var(--muted)}\n#panel button{background:none;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:13px;margin-left:8px}\n#panel button:hover{border-color:var(--ember)}\n@media(max-width:640px){nav{width:56px;flex-basis:56px;padding:14px 6px}nav a span,nav .brand b,nav button span{display:none}nav a{justify-content:center}}\n</style></head><body>\n<nav>\n <div class="brand"><span class="dot">D</span><b>Dovaria AI</b></div>\n <a data-view="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>Search</span></a>\n <a data-view="chat" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></a>\n <a data-view="feed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1" fill="currentColor"/></svg><span>Feed</span></a>\n <a data-view="ideas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg><span>Ideas</span></a>\n <a data-view="goals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span>Goals</span></a>\n <a data-view="memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>Memory</span></a>\n <a data-view="caps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 4.9L20 8l-4 3.9.9 5.6L12 14.9 7.1 17.5 8 11.9 4 8l5.6-1.1z"/></svg><span>Abilities</span></a>\n <div class="sp"></div>\n <button id="install" style="display:none"><span>Install app</span></button>\n</nav>\n<main>\n <div id="log"></div>\n <div id="panel"></div>\n <form id="f"><input type="text" id="i" placeholder="Talk to Dovaria AI" autocomplete="off">\n <input type="file" id="file" style="display:none">\n <button type="button" id="attach" class="ghost" title="Attach image or file">+</button>\n <button type="button" id="mic" class="ghost">Voice</button><button>Send</button></form>\n</main>\n<script>\nconst log=document.getElementById(\'log\'),inp=document.getElementById(\'i\'),panel=document.getElementById(\'panel\');\nconst person=localStorage.getItem(\'dovaria_person\')||(\'p\'+Math.random().toString(36).slice(2));\nlocalStorage.setItem(\'dovaria_person\',person);\nfunction add(t,c,route,attachments){const d=document.createElement(\'div\');d.className=\'msg \'+c;d.textContent=t;\n (attachments||[]).forEach(a=>{if(a.kind===\'image\'){const img=document.createElement(\'img\');img.src=a.url;img.alt=\'Generated image\';d.appendChild(img);}\n  const link=document.createElement(\'a\');link.href=a.url;link.download=a.filename||\'\';link.textContent=\'Download \'+(a.filename||\'file\');\n  const wrap=document.createElement(\'div\');wrap.appendChild(link);d.appendChild(wrap);});\n log.appendChild(d);\n if(route){const r=document.createElement(\'div\');r.className=\'route\';r.textContent=route;log.appendChild(r);}\n log.scrollTop=log.scrollHeight;return d;}\nasync function send(t,attachment){add(t||(\'[file] \'+(attachment?attachment.name:\'\')),\'me\');\n const wait=add(\'Working...\',\'ai\');\n try{const payload={person_id:person,message:t};if(attachment)payload.attachment=attachment;\n  const r=await fetch(\'/talk\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify(payload)});\n  const j=await r.json();wait.remove();\n  add(j.reply,\'ai\',j.route?(\'via \'+j.route+(j.revised?\' · critic-checked\':\'\')):\'\',j.attachments);return j.reply;}\n catch(e){wait.remove();add(\'I could not reach my server just now. Try again in a moment.\',\'ai\');return \'\';}}\ndocument.getElementById(\'f\').onsubmit=e=>{e.preventDefault();const t=inp.value.trim();if(t){inp.value=\'\';showChat();send(t);}};\nconst fileInput=document.getElementById(\'file\');\ndocument.getElementById(\'attach\').onclick=()=>fileInput.click();\nfileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;\n if(f.size>4*1024*1024){add(\'That file is over 4 MB.\',\'ai\');return;}\n const reader=new FileReader();\n reader.onload=()=>{const b64=String(reader.result).split(\',\')[1];\n  send(inp.value.trim(),{name:f.name,data_base64:b64});inp.value=\'\';};\n reader.readAsDataURL(f);fileInput.value=\'\';};\nfunction showChat(){panel.style.display=\'none\';log.style.display=\'block\';}\nfunction card(title,body,actions){const d=document.createElement(\'div\');d.className=\'card\';\n const b=document.createElement(\'b\');b.textContent=title;d.appendChild(b);\n const s=document.createElement(\'span\');s.className=\'muted\';s.textContent=body;d.appendChild(s);\n (actions||[]).forEach(([label,fn])=>{const btn=document.createElement(\'button\');btn.textContent=label;btn.onclick=fn;d.appendChild(btn);});\n panel.appendChild(d);}\nasync function showPanel(view){log.style.display=\'none\';panel.style.display=\'block\';panel.innerHTML=\'\';\n const h=document.createElement(\'h2\');panel.appendChild(h);\n try{\n  if(view===\'goals\'){h.textContent=\'Tasks and goals\';\n   const j=await (await fetch(\'/api/tasks?person_id=\'+encodeURIComponent(person))).json();\n   if(!j.tasks.length)card(\'Nothing open\',\'Say: add task: ... or add goal: ...\');\n   j.tasks.forEach(t=>card((t.kind===\'goal\'?\'Goal \':\'Task \')+t.id+\': \'+t.title,\n    t.status+(t.due_at?\' · due \'+new Date(t.due_at*1000).toLocaleString():\'\'),\n    t.status===\'open\'?[[\'Delete\',async()=>{await fetch(\'/api/tasks/\'+t.id+\'?person_id=\'+encodeURIComponent(person),{method:\'DELETE\'});showPanel(\'goals\');}]]:[]));\n   card(\'Reminder limit\',\'Reminders show here and in chat when due. Phone push is not wired yet.\');}\n  else if(view===\'memory\'){h.textContent=\'Your memory\';\n   const j=await (await fetch(\'/api/memory?person_id=\'+encodeURIComponent(person))).json();\n   if(!j.memories.length)card(\'Nothing stored\',\'Say: remember that ...\');\n   j.memories.forEach(m=>card(\'[\'+m.id+\'] \'+m.kind,m.text,\n    [[\'Forget\',async()=>{await fetch(\'/api/memory/\'+m.id+\'?person_id=\'+encodeURIComponent(person),{method:\'DELETE\'});showPanel(\'memory\');}]]));\n   card(\'Export\',\'Download everything I hold for you.\',\n    [[\'Export JSON\',()=>{window.location=\'/api/memory/export?person_id=\'+encodeURIComponent(person);}]]);}\n  else if(view===\'caps\'){h.textContent=\'Abilities, honestly\';\n   const j=await (await fetch(\'/api/capabilities\')).json();\n   const section=(name,items)=>{const s=document.createElement(\'h2\');s.textContent=name;panel.appendChild(s);\n    items.forEach(c=>card(c.name,c.detail));};\n   section(\'Live now\',j.live);section(\'Needs your account or a decision\',j.needs_account_or_decision);\n   section(\'Not built\',j.not_built);}\n }catch(e){card(\'Could not load\',\'Try again in a moment.\');}}\ndocument.querySelectorAll(\'nav a\').forEach(a=>a.onclick=()=>{\n document.querySelectorAll(\'nav a\').forEach(x=>x.classList.remove(\'on\'));a.classList.add(\'on\');\n const v=a.dataset.view;\n if(v===\'goals\'||v===\'memory\'||v===\'caps\')showPanel(v);\n else{showChat();\n  if(v===\'feed\')send("What\'s open?");\n  else if(v===\'ideas\'){inp.value=\'Give me ideas for \';inp.focus();}\n  else if(v===\'search\'){inp.value=\'Search for \';inp.focus();}\n  else inp.focus();}});\ndocument.getElementById(\'mic\').onclick=()=>{\n const SR=window.SpeechRecognition||window.webkitSpeechRecognition;\n if(!SR){add(\'Voice input is not supported in this browser. Type instead.\',\'ai\');return;}\n const rec=new SR();rec.lang=\'en-US\';\n rec.onresult=async e=>{const t=e.results[0][0].transcript;showChat();const reply=await send(t);\n  if(reply)speechSynthesis.speak(new SpeechSynthesisUtterance(reply));};\n rec.start();};\nlet deferred;window.addEventListener(\'beforeinstallprompt\',e=>{e.preventDefault();deferred=e;\n document.getElementById(\'install\').style.display=\'block\';});\ndocument.getElementById(\'install\').onclick=async()=>{if(deferred){deferred.prompt();await deferred.userChoice;deferred=null;}};\nadd("Dovaria AI here. Talk, tap Voice, attach a file, or ask me to draw, search, calculate, or make a document.",\'ai\');\n</script></body></html>\n'
+PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>Dovaria AI</title>\n<link rel="manifest" href="/manifest.json">\n<meta name="theme-color" content="#0d1117">\n<link rel="icon" href="/icon.svg" type="image/svg+xml">\n<style>\n:root{--ink:#0d1117;--panel:#131a22;--line:#22303d;--text:#e8eef4;--muted:#8fa3b3;--ember:#e2703a}\n*{box-sizing:border-box}\nbody{font-family:system-ui,-apple-system,sans-serif;margin:0;background:var(--ink);color:var(--text);display:flex;height:100dvh}\nnav{width:208px;flex:0 0 208px;border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px}\n.brand{display:flex;align-items:center;gap:8px;padding:4px 8px 14px;font-weight:700;letter-spacing:.03em}\n.brand .dot{width:22px;height:22px;border-radius:6px;background:var(--ember);color:#fff;display:grid;place-items:center;font-size:13px}\nnav a{display:flex;align-items:center;gap:9px;color:var(--muted);text-decoration:none;font-size:14px;padding:7px 8px;border-radius:8px;cursor:pointer}\nnav a:hover{background:var(--panel);color:var(--text)}\nnav a.on{color:var(--text);background:var(--panel)}\nnav a svg{width:16px;height:16px;flex:0 0 16px}\nnav .sp{flex:1}\nnav button{background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:7px 8px;font-size:13px;cursor:pointer;text-align:left}\nnav button:hover{color:var(--text);border-color:var(--ember)}\nmain{flex:1;display:flex;flex-direction:column;min-width:0}\n#log{flex:1;overflow:auto;padding:22px 18px;max-width:760px;width:100%;margin:0 auto}\n.msg{margin:8px 0;max-width:82%;padding:9px 13px;border-radius:13px;white-space:pre-wrap;line-height:1.45;font-size:15px;overflow-wrap:anywhere}\n.me{background:var(--ember);color:#fff;margin-left:auto}\n.ai{background:var(--panel)}\n.route{font-size:11px;color:var(--muted);margin:2px 4px 10px}\n.msg img{max-width:100%;border-radius:10px;display:block;margin-top:8px}\n.msg a{color:var(--ember)}\nform{display:flex;gap:8px;padding:12px 14px;max-width:760px;width:100%;margin:0 auto}\ninput[type=text]{flex:1;padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:15px;min-width:0}\ninput:focus{outline:none;border-color:var(--ember)}\nform button{padding:11px 15px;border-radius:11px;border:0;background:var(--ember);color:#fff;font-weight:600;cursor:pointer;font-size:14px}\nform button.ghost{background:var(--panel);color:var(--text);border:1px solid var(--line)}\n#panel{display:none;flex:1;overflow:auto;padding:22px 18px;max-width:760px;width:100%;margin:0 auto}\n#panel h2{font-size:17px;margin:4px 0 12px}\n#panel .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:8px 0;font-size:14px;line-height:1.5}\n#panel .card b{display:block}\n#panel .muted{color:var(--muted)}\n#panel button{background:none;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:13px;margin-left:8px}\n#panel button:hover{border-color:var(--ember)}\n@media(max-width:640px){nav{width:56px;flex-basis:56px;padding:14px 6px}nav a span,nav .brand b,nav button span{display:none}nav a{justify-content:center}}\n</style></head><body>\n<nav>\n <div class="brand"><span class="dot">D</span><b>Dovaria AI</b></div>\n <a data-view="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>Search</span></a>\n <a data-view="chat" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></a>\n <a data-view="feed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1" fill="currentColor"/></svg><span>Feed</span></a>\n <a data-view="ideas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg><span>Ideas</span></a>\n <a data-view="goals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span>Goals</span></a>\n <a data-view="memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>Memory</span></a>\n <a data-view="rooms"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Rooms</span></a>\n <a data-view="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg><span>Account</span></a>\n <a data-view="caps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 4.9L20 8l-4 3.9.9 5.6L12 14.9 7.1 17.5 8 11.9 4 8l5.6-1.1z"/></svg><span>Abilities</span></a>\n <div class="sp"></div>\n <button id="install" style="display:none"><span>Install app</span></button>\n</nav>\n<main>\n <div id="log"></div>\n <div id="panel"></div>\n <form id="f"><input type="text" id="i" placeholder="Talk to Dovaria AI" autocomplete="off">\n <input type="file" id="file" style="display:none">\n <button type="button" id="attach" class="ghost" title="Attach image or file">+</button>\n <button type="button" id="mic" class="ghost">Voice</button><button>Send</button></form>\n</main>\n<script>\nconst log=document.getElementById(\'log\'),inp=document.getElementById(\'i\'),panel=document.getElementById(\'panel\');\nconst person=localStorage.getItem(\'dovaria_person\')||(\'p\'+Math.random().toString(36).slice(2));\nlocalStorage.setItem(\'dovaria_person\',person);\nfunction add(t,c,route,attachments){const d=document.createElement(\'div\');d.className=\'msg \'+c;d.textContent=t;\n (attachments||[]).forEach(a=>{if(a.kind===\'image\'){const img=document.createElement(\'img\');img.src=a.url;img.alt=\'Generated image\';d.appendChild(img);} if(a.kind===\'audio\'){const au=document.createElement(\'audio\');au.controls=true;au.src=a.url;d.appendChild(au);} if(a.kind===\'video\'){const v=document.createElement(\'video\');v.controls=true;v.src=a.url;v.style.maxWidth=\'100%\';d.appendChild(v);}\n  const link=document.createElement(\'a\');link.href=a.url;link.download=a.filename||\'\';link.textContent=\'Download \'+(a.filename||\'file\');\n  const wrap=document.createElement(\'div\');wrap.appendChild(link);d.appendChild(wrap);});\n log.appendChild(d);\n if(route){const r=document.createElement(\'div\');r.className=\'route\';r.textContent=route;log.appendChild(r);}\n log.scrollTop=log.scrollHeight;return d;}\nasync function send(t,attachment){add(t||(\'[file] \'+(attachment?attachment.name:\'\')),\'me\');\n const wait=add(\'Working...\',\'ai\');\n try{const payload={person_id:person,message:t};if(attachment)payload.attachment=attachment;\n  const r=await fetch(\'/talk\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify(payload)});\n  const j=await r.json();wait.remove();\n  add(j.reply,\'ai\',j.route?(\'via \'+j.route+(j.revised?\' · critic-checked\':\'\')):\'\',j.attachments);return j.reply;}\n catch(e){wait.remove();add(\'I could not reach my server just now. Try again in a moment.\',\'ai\');return \'\';}}\ndocument.getElementById(\'f\').onsubmit=e=>{e.preventDefault();const t=inp.value.trim();if(t){inp.value=\'\';showChat();send(t);}};\nconst fileInput=document.getElementById(\'file\');\ndocument.getElementById(\'attach\').onclick=()=>fileInput.click();\nfileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;\n if(f.size>4*1024*1024){add(\'That file is over 4 MB.\',\'ai\');return;}\n const reader=new FileReader();\n reader.onload=()=>{const b64=String(reader.result).split(\',\')[1];\n  send(inp.value.trim(),{name:f.name,data_base64:b64});inp.value=\'\';};\n reader.readAsDataURL(f);fileInput.value=\'\';};\nfunction showChat(){panel.style.display=\'none\';log.style.display=\'block\';}\nfunction card(title,body,actions){const d=document.createElement(\'div\');d.className=\'card\';\n const b=document.createElement(\'b\');b.textContent=title;d.appendChild(b);\n const s=document.createElement(\'span\');s.className=\'muted\';s.textContent=body;d.appendChild(s);\n (actions||[]).forEach(([label,fn])=>{const btn=document.createElement(\'button\');btn.textContent=label;btn.onclick=fn;d.appendChild(btn);});\n panel.appendChild(d);}\nasync function showPanel(view){log.style.display=\'none\';panel.style.display=\'block\';panel.innerHTML=\'\';\n const h=document.createElement(\'h2\');panel.appendChild(h);\n try{\n  if(view===\'goals\'){h.textContent=\'Tasks and goals\';\n   const j=await (await fetch(\'/api/tasks?person_id=\'+encodeURIComponent(person))).json();\n   if(!j.tasks.length)card(\'Nothing open\',\'Say: add task: ... or add goal: ...\');\n   j.tasks.forEach(t=>card((t.kind===\'goal\'?\'Goal \':\'Task \')+t.id+\': \'+t.title,\n    t.status+(t.due_at?\' · due \'+new Date(t.due_at*1000).toLocaleString():\'\'),\n    t.status===\'open\'?[[\'Delete\',async()=>{await fetch(\'/api/tasks/\'+t.id+\'?person_id=\'+encodeURIComponent(person),{method:\'DELETE\'});showPanel(\'goals\');}]]:[]));\n   card(\'Reminder limit\',\'Reminders show here and in chat when due. Push works when server VAPID keys are set and you enable notifications in Account.\');}\n  else if(view===\'memory\'){h.textContent=\'Your memory\';\n   const j=await (await fetch(\'/api/memory?person_id=\'+encodeURIComponent(person))).json();\n   if(!j.memories.length)card(\'Nothing stored\',\'Say: remember that ...\');\n   j.memories.forEach(m=>card(\'[\'+m.id+\'] \'+m.kind,m.text,\n    [[\'Forget\',async()=>{await fetch(\'/api/memory/\'+m.id+\'?person_id=\'+encodeURIComponent(person),{method:\'DELETE\'});showPanel(\'memory\');}]]));\n   card(\'Export\',\'Download everything I hold for you.\',\n    [[\'Export JSON\',()=>{window.location=\'/api/memory/export?person_id=\'+encodeURIComponent(person);}]]);}\n  else if(view===\'feed\'||view===\'ideas\'){\n   h.textContent=view===\'feed\'?\'Feed\':\'Ideas\';\n   const j=await (await fetch(\'/api/\'+view+\'?person_id=\'+encodeURIComponent(person))).json();\n   if(!j.items.length)card(\'Nothing yet\',\'Say: add \'+(view===\'feed\'?\'feed\':\'idea\')+\': ...\');\n   j.items.forEach(i=>card(i.title,(i.body||\'\')+(i.status?\' · \'+i.status:\'\')));\n   const n=await (await fetch(\'/api/notifications?person_id=\'+encodeURIComponent(person))).json();\n   if(n.items.length){const s2=document.createElement(\'h2\');s2.textContent=\'Notifications\';panel.appendChild(s2);\n    n.items.forEach(i=>card(i.title,i.body||\'\'));}}\n  else if(view===\'rooms\'){h.textContent=\'Rooms\';\n   const j=await (await fetch(\'/api/rooms?person_id=\'+encodeURIComponent(person))).json();\n   if(!j.items.length)card(\'No rooms\',\'Say in chat: create room: <name>, or join room <invite code>.\');\n   for(const r of j.items){card(r.name,\'Invite code: \'+r.invite_code);\n    const m=await (await fetch(\'/api/rooms/\'+r.id+\'/messages?person_id=\'+encodeURIComponent(person))).json();\n    (m.items||[]).forEach(x=>card(x.display||x.person_id,x.text));}}\n  else if(view===\'account\'){h.textContent=\'Account\';\n   const me=await (await fetch(\'/api/me\')).json();\n   if(me.user){card(\'Signed in\',me.user.email);\n    card(\'Storage\',me.platform.storage+(me.platform.durable?\' (durable)\':\' (ephemeral until DATABASE_URL is set)\'));\n    card(\'Push\',me.platform.push_configured?\'Configured. Use Enable notifications below.\':\'Not configured on server yet (VAPID keys needed).\',\n     [[\'Enable notifications\',enablePush],[\'Sign out\',async()=>{await fetch(\'/api/auth/logout\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:\'{}\'});showPanel(\'account\');}]]);}\n   else{card(\'Guest\',\'You are a guest in this browser. Create an account and your guest memory, tasks, and rooms move with you.\');\n    const form=document.createElement(\'div\');form.className=\'card\';\n    form.innerHTML=\'<b>Sign in or create account</b><input id="ae" type="email" placeholder="Email" style="display:block;width:100%;margin:8px 0;padding:9px"><input id="ap" type="password" placeholder="Password (8+)" style="display:block;width:100%;margin:8px 0;padding:9px">\';\n    const mk=(label,path)=>{const b=document.createElement(\'button\');b.textContent=label;\n     b.onclick=async()=>{const r=await fetch(path,{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},\n      body:JSON.stringify({email:document.getElementById(\'ae\').value,password:document.getElementById(\'ap\').value,guest_person_id:person})});\n      const j=await r.json(); if(j.error)card(\'Could not\',j.error); else showPanel(\'account\');};\n     form.appendChild(b);};\n    mk(\'Create account\',\'/api/auth/register\');mk(\'Sign in\',\'/api/auth/login\');\n    panel.appendChild(form);}}\n  else if(view===\'caps\'){h.textContent=\'Abilities, honestly\';\n   const j=await (await fetch(\'/api/capabilities\')).json();\n   const section=(name,items)=>{const s=document.createElement(\'h2\');s.textContent=name;panel.appendChild(s);\n    items.forEach(c=>card(c.name,c.detail));};\n   section(\'Live now\',j.live);section(\'Needs your account or a decision\',j.needs_account_or_decision);\n   section(\'Not built\',j.not_built);}\n }catch(e){card(\'Could not load\',\'Try again in a moment.\');}}\ndocument.querySelectorAll(\'nav a\').forEach(a=>a.onclick=()=>{\n document.querySelectorAll(\'nav a\').forEach(x=>x.classList.remove(\'on\'));a.classList.add(\'on\');\n const v=a.dataset.view;\n if([\'goals\',\'memory\',\'caps\',\'feed\',\'ideas\',\'rooms\',\'account\'].includes(v))showPanel(v);\n else{showChat();\n  if(v===\'search\'){inp.value=\'Search for \';inp.focus();}\n  else inp.focus();}});\ndocument.getElementById(\'mic\').onclick=()=>{\n const SR=window.SpeechRecognition||window.webkitSpeechRecognition;\n if(!SR){add(\'Voice input is not supported in this browser. Type instead.\',\'ai\');return;}\n const rec=new SR();rec.lang=\'en-US\';\n rec.onresult=async e=>{const t=e.results[0][0].transcript;showChat();const reply=await send(t);\n  if(reply)speechSynthesis.speak(new SpeechSynthesisUtterance(reply));};\n rec.start();};\nlet deferred;window.addEventListener(\'beforeinstallprompt\',e=>{e.preventDefault();deferred=e;\n document.getElementById(\'install\').style.display=\'block\';});\ndocument.getElementById(\'install\').onclick=async()=>{if(deferred){deferred.prompt();await deferred.userChoice;deferred=null;}};\nasync function enablePush(){\n try{\n  const me=await (await fetch(\'/api/me\')).json();\n  if(!me.platform.vapid_public_key){add(\'Push is not configured on the server yet.\',\'ai\');return;}\n  const reg=await navigator.serviceWorker.register(\'/sw.js\');\n  const perm=await Notification.requestPermission();\n  if(perm!==\'granted\'){add(\'Notification permission was not granted.\',\'ai\');return;}\n  const key=Uint8Array.from(atob(me.platform.vapid_public_key.replace(/-/g,\'+\').replace(/_/g,\'/\')),c=>c.charCodeAt(0));\n  const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});\n  await fetch(\'/api/push/subscribe\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},\n   body:JSON.stringify({person_id:person,subscription:sub.toJSON()})});\n  add(\'Notifications enabled on this device.\',\'ai\');\n }catch(e){add(\'Could not enable notifications: \'+e.message,\'ai\');}}\nif(\'serviceWorker\' in navigator){navigator.serviceWorker.register(\'/sw.js\').catch(()=>{});}\nadd("Dovaria AI here. Talk, tap Voice, attach a file, or ask me to draw, search, calculate, or make a document.",\'ai\');\n</script></body></html>\n'
 
 ICON = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
         b'<rect width="100" height="100" rx="20" fill="#0d1117"/>'
@@ -56,6 +57,81 @@ _PERSON_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 def _person(raw) -> str:
     value = str(raw or "guest")
     return value if _PERSON_RE.match(value) else "guest"
+
+
+def _cookie_token(handler) -> str:
+    raw = handler.headers.get("Cookie", "")
+    for part in raw.split(";"):
+        part = part.strip()
+        if part.startswith("dovaria_session="):
+            return urllib.parse.unquote(part.split("=", 1)[1])
+    return ""
+
+
+def _session_cookie(token: str, handler) -> str:
+    secure = "; Secure" if handler.headers.get("X-Forwarded-Proto") == "https" else ""
+    return (f"dovaria_session={urllib.parse.quote(token)}; Path=/; "
+            f"HttpOnly; SameSite=Lax; Max-Age={30*86400}{secure}")
+
+
+def _auth_person(handler, fallback: str) -> str:
+    user = PLATFORM.user_for_token(_cookie_token(handler))
+    return user["person_id"] if user else fallback
+
+
+def run_due_jobs_once() -> int:
+    """Background loop body: reminders, proactive checks, consolidation."""
+    done = 0
+    for job in PLATFORM.due_jobs():
+        person, kind, spec = job["person_id"], job["kind"], job["spec"]
+        try:
+            if kind == "reminder":
+                PLATFORM.notify(person, "Reminder", str(spec.get("title", "")))
+                result = "reminder sent to notifications/push"
+            elif kind == "check":
+                from .brain import ask_partner
+                reply = ask_partner(str(spec.get("prompt", ""))[:2000],
+                                    history=[], person_id=person,
+                                    memory=AGENT.memory)
+                PLATFORM.notify(person, "Scheduled check", reply.text[:900])
+                PLATFORM.add_feed(person, "Scheduled check", reply.text[:2000])
+                result = "check done"
+            elif kind == "consolidate":
+                AGENT._consolidate(person, "consolidate memory")
+                PLATFORM.notify(person, "Memory consolidated",
+                                "Your memory review is ready in chat.")
+                result = "consolidated"
+            else:
+                result = f"unknown job kind {kind}"
+        except Exception as exc:
+            result = f"failed: {type(exc).__name__}"
+        PLATFORM.finish_job(job, result)
+        done += 1
+    # Due task reminders become notifications once per process pass.
+    return done
+
+
+def _scheduler_loop():
+    while True:
+        try:
+            run_due_jobs_once()
+        except Exception:
+            pass
+        time.sleep(30)
+
+
+SW_JS = """
+self.addEventListener('push', e => {
+  let d = {title: 'Dovaria AI', body: ''};
+  try { d = e.data.json(); } catch (_) {}
+  e.waitUntil(self.registration.showNotification(d.title || 'Dovaria AI',
+    {body: d.body || '', icon: '/icon.svg'}));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(clients.openWindow('/'));
+});
+"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -86,13 +162,65 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path, qs = parsed.path, urllib.parse.parse_qs(parsed.query)
-        person = _person((qs.get("person_id") or ["guest"])[0])
+        person = _auth_person(self, _person((qs.get("person_id") or ["guest"])[0]))
         if path == "/health":
             self._json({"ok": True, "brain": "live", "build": BUILD})
         elif path == "/api/capabilities":
             report = capability_report()
             report["extensions"] = EXTENSIONS.status()
             self._json(report)
+        elif path == "/sw.js":
+            self._send(SW_JS.encode(), "application/javascript")
+        elif path == "/api/me":
+            user = PLATFORM.user_for_token(_cookie_token(self))
+            self._json({"user": user, "platform": PLATFORM.status()})
+        elif path == "/api/feed":
+            self._json({"items": PLATFORM.list_simple("feed_items", person)})
+        elif path == "/api/ideas":
+            self._json({"items": PLATFORM.list_simple("ideas", person)})
+        elif path == "/api/tracking":
+            self._json({"items": PLATFORM.list_simple("tracking", person)})
+        elif path == "/api/notifications":
+            self._json({"items": PLATFORM.notifications(person)})
+        elif path == "/api/jobs":
+            self._json({"items": PLATFORM.list_jobs(person)})
+        elif path == "/api/rooms":
+            self._json({"items": PLATFORM.my_rooms(person)})
+        elif re.match(r"^/api/rooms/\d+/messages$", path):
+            rid = int(path.split("/")[3])
+            try:
+                self._json({"items": PLATFORM.room_messages(rid, person)})
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 403)
+        elif path == "/api/vault":
+            self._json({"items": PLATFORM.vault_list(person)})
+        elif path == "/api/approvals":
+            self._json({"items": PLATFORM.list_approvals(person)})
+        elif path == "/api/connectors":
+            self._json(PLATFORM.connector_status(person))
+        elif re.match(r"^/api/connectors/(google|microsoft)/connect$", path):
+            provider = path.split("/")[3]
+            base = (self.headers.get("X-Forwarded-Proto", "http") + "://" +
+                    self.headers.get("Host", "localhost"))
+            try:
+                url = PLATFORM.connector_connect_url(
+                    person, provider, base + f"/api/connectors/{provider}/callback")
+                self._json({"connect_url": url})
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+        elif re.match(r"^/api/connectors/(google|microsoft)/callback$", path):
+            provider = path.split("/")[3]
+            base = (self.headers.get("X-Forwarded-Proto", "http") + "://" +
+                    self.headers.get("Host", "localhost"))
+            try:
+                PLATFORM.connector_callback(
+                    provider, (qs.get("code") or [""])[0],
+                    (qs.get("state") or [""])[0],
+                    base + f"/api/connectors/{provider}/callback")
+                self._send(b"Connected. You can close this tab and return to Dovaria AI.",
+                           "text/plain")
+            except Exception as exc:
+                self._json({"error": str(exc)}, 400)
         elif path == "/api/tasks":
             self._json({"tasks": AGENT.tasks.list_all(person)})
         elif path == "/api/memory":
@@ -133,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
-        person = _person((qs.get("person_id") or ["guest"])[0])
+        person = _auth_person(self, _person((qs.get("person_id") or ["guest"])[0]))
         m = re.match(r"^/api/(tasks|memory)/(\d+)$", parsed.path)
         if not m:
             self._json({"error": "not found"}, 404)
@@ -153,7 +281,110 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"reply": "That message did not parse.",
                         "route": "error"}, 400)
             return
-        person = _person(data.get("person_id"))
+        person = _auth_person(self, _person(data.get("person_id")))
+        if self.path in ("/api/auth/register", "/api/auth/login"):
+            try:
+                if self.path.endswith("register"):
+                    user = PLATFORM.register(str(data.get("email", "")),
+                                             str(data.get("password", "")),
+                                             str(data.get("name", "")))
+                    user, token = PLATFORM.login(str(data.get("email", "")),
+                                                 str(data.get("password", "")))
+                else:
+                    user, token = PLATFORM.login(str(data.get("email", "")),
+                                                 str(data.get("password", "")))
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+                return
+            guest = _person(data.get("guest_person_id"))
+            moved = PLATFORM.merge_guest(guest, user["person_id"],
+                                         memory=AGENT.memory, tasks=AGENT.tasks)
+            self._json({"user": user, "merged": moved},
+                       extra={"Set-Cookie": _session_cookie(token, self)})
+            return
+        if self.path == "/api/auth/logout":
+            PLATFORM.logout(_cookie_token(self))
+            self._json({"ok": True}, extra={
+                "Set-Cookie": "dovaria_session=; Path=/; HttpOnly; Max-Age=0"})
+            return
+        if self.path == "/api/push/subscribe":
+            try:
+                sid = PLATFORM.save_push_sub(person, data.get("subscription") or {})
+                self._json({"id": sid, "push": PLATFORM.status()})
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+            return
+        if self.path in ("/api/feed", "/api/ideas", "/api/tracking"):
+            kind = self.path.rsplit("/", 1)[1]
+            title = str(data.get("title", "")).strip()
+            if not title:
+                self._json({"error": "title required"}, 400)
+                return
+            fn = {"feed": PLATFORM.add_feed, "ideas": PLATFORM.add_idea,
+                  "tracking": PLATFORM.add_tracking}[kind]
+            self._json({"id": fn(person, title, str(data.get("body", "")))}, 201)
+            return
+        if self.path == "/api/jobs":
+            kind = str(data.get("kind", "reminder"))[:40]
+            delay = max(60, min(30 * 86400, float(data.get("delay_s", 3600))))
+            repeat = data.get("repeat_s")
+            jid = PLATFORM.schedule_job(
+                person, kind, data.get("spec") or {}, time.time() + delay,
+                repeat_s=float(repeat) if repeat else None)
+            self._json({"id": jid}, 201)
+            return
+        if self.path == "/api/rooms":
+            self._json(PLATFORM.create_room(person, str(data.get("name", "Room")),
+                                            str(data.get("display", ""))), 201)
+            return
+        if self.path == "/api/rooms/join":
+            try:
+                self._json(PLATFORM.join_room(person, str(data.get("invite_code", "")),
+                                              str(data.get("display", ""))))
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+            return
+        m_room = re.match(r"^/api/rooms/(\d+)/messages$", self.path)
+        if m_room:
+            try:
+                mid = PLATFORM.post_room(int(m_room.group(1)), person,
+                                         str(data.get("text", "")),
+                                         str(data.get("display", "")))
+                self._json({"id": mid}, 201)
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 403)
+            return
+        if self.path == "/api/vault":
+            try:
+                vid = PLATFORM.vault_put(person, str(data.get("label", "")),
+                                         str(data.get("secret", "")),
+                                         str(data.get("passphrase", "")))
+                self._json({"id": vid}, 201)
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+            return
+        if self.path == "/api/vault/get":
+            try:
+                secret = PLATFORM.vault_get(person, int(data.get("id", 0)),
+                                            str(data.get("passphrase", "")))
+                self._json({"secret": secret})
+            except (ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            return
+        if self.path == "/api/approvals":
+            aid = PLATFORM.request_approval(person, str(data.get("action", "")),
+                                            str(data.get("detail", "")))
+            self._json({"id": aid}, 201)
+            return
+        m_appr = re.match(r"^/api/approvals/(\d+)/(approve|reject)$", self.path)
+        if m_appr:
+            ok = PLATFORM.decide_approval(person, int(m_appr.group(1)),
+                                          m_appr.group(2) == "approve")
+            self._json({"decided": ok}, 200 if ok else 404)
+            return
+        if self.path == "/api/notifications/seen":
+            self._json({"marked": PLATFORM.mark_seen(person)})
+            return
         if self.path == "/api/tasks":
             title = str(data.get("title", "")).strip()[:300]
             kind = data.get("kind") if data.get("kind") in ("task", "goal") else "task"
@@ -205,6 +436,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    threading.Thread(target=_scheduler_loop, daemon=True).start()
     port = int(os.environ.get("PORT", "8791"))
     print(f"Dovaria AI live on 0.0.0.0:{port}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

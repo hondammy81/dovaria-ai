@@ -17,11 +17,23 @@ KINDS = {"fact", "preference", "decision", "open_loop", "permission"}
 class MemoryStore:
     def __init__(self, db_path: Path | str = DEFAULT_DB):
         self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self.pg = False
+        if str(db_path) == str(DEFAULT_DB) and os.environ.get("DATABASE_URL"):
+            from .platform import Database, _ConnAdapter
+            self._database = Database()
+            if self._database.kind == "postgres":
+                self.conn = _ConnAdapter(self._database)
+                self.pg = True
+            else:
+                self.db_path.parent.mkdir(parents=True, exist_ok=True)
+                self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        else:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        pk = "BIGSERIAL PRIMARY KEY" if self.pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
         self.conn.execute(
-            """CREATE TABLE IF NOT EXISTS memories (
-                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+            f"""CREATE TABLE IF NOT EXISTS memories (
+                   id {pk},
                    person_id TEXT NOT NULL,
                    kind TEXT NOT NULL,
                    text TEXT NOT NULL,

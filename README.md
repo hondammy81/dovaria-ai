@@ -6,7 +6,7 @@ spoken replies, per-person memory, tasks and reminders underneath,
 and hard gates on send, submit, pay, account, and deploy. Free routes
 only. It stands alone: no platform banner, no third-party branding.
 
-## Tools (build all4, Dec 22, 2026)
+## Tools (build all5, Dec 23, 2026)
 
 Structured tool routing runs before the model:
 
@@ -58,9 +58,36 @@ Structured tool routing runs before the model:
 - Streaming: `POST /talk/stream` delivers server-sent events (status,
   reply chunks, done). Free model routes do not token-stream, so
   chunks carry the finished reply.
+- Accounts: email/password (PBKDF2 hashed), session cookie, guest
+  memory/tasks/rooms merge into the account on sign-in.
+- Durable storage: set `DATABASE_URL` to a free Postgres and memory,
+  tasks, accounts, rooms, vault, jobs move there (psycopg). Without
+  it, SQLite on the ephemeral free disk; the app says so.
+- Push: Web Push with `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`/
+  `VAPID_SUBJECT`; service worker at /sw.js; enable in Account panel.
+  Without VAPID keys, reminders land in in-app notifications only.
+- Background: in-process scheduler (30s tick) runs reminder,
+  scheduled-check, and consolidation jobs while the process is awake.
+  Free host sleep pauses it; that limit is stated in chat.
+- Feed, ideas, tracking, group rooms (invite codes), approvals queue,
+  per-person encrypted vault (passphrase never stored), parallel
+  workers ("parallel: <topic>"), memory consolidation.
+- Weather/places/maps: Open-Meteo + OpenStreetMap Nominatim, free.
+  Shopping/travel/restaurant/ticket: search with links, never books.
+- Office: create/read xlsx, docx, pptx; PDF text extraction; OCR via
+  vision on page images; downloadable HTML app/page generator.
+- Audio: Groq Whisper transcription and Orpheus voice notes/podcast
+  audio when `GROQ_API_KEY` is set (free plan limits apply).
+- Code: Python/JavaScript in the Wandbox sandbox only (code is sent
+  to Wandbox). No local shell, ever.
+- Video/music/image editing: Pollinations gen routes when
+  `POLLINATIONS_API_KEY` is set; honest refusal without it.
+- Connectors: per-user Google/Microsoft OAuth flow (email, calendar,
+  contacts, read-only scopes). Needs owner OAuth client id/secret and
+  `CONNECTOR_ENCRYPTION_KEY`; tokens stored encrypted, each person
+  connects only their own account. Nobody's access is duplicated.
 - Safety: write endpoints rate limited per IP, body and message size
-  capped, artifact downloads tokened, security headers set. No
-  arbitrary shell or code execution, ever, on this public endpoint.
+  capped, artifact downloads tokened, security headers set.
 
 ## How it thinks
 
