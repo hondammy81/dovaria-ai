@@ -24,6 +24,7 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -118,8 +119,8 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # at 60% of the remaining budget so an empty/transient failure (the free
 # router sometimes lands on a reasoning model that returns no content)
 # still leaves room for one retry on a different free model.
-ANSWER_DEADLINE_S = 45
-DRAFT_TIMEOUT_S = 35
+ANSWER_DEADLINE_S = 40
+DRAFT_TIMEOUT_S = 9
 # Retry route: a named non-reasoning free model (verified on OpenRouter's
 # public model list Dec 22, 2026). Zero-pay lock: only openrouter/free or
 # a model id ending in :free may ever run.
@@ -136,14 +137,14 @@ DRAFT_TIMEOUT_S = 35
 # cooldown across requests, success-ordered rotation, wider free list
 # (particle/flint/intellect verified live on public /models Dec 22).
 OPENROUTER_MODELS = (
-    "particle-ai/particle-1:free",
-    "recursive/flint-v1.1:free",
-    "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
+    "google/gemma-4-31b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
     "z-ai/glm-5.3:free",
-    "liquid/lfm-3-1.7b:free",
+    "particle-ai/particle-1:free",
+    "recursive/flint-v1.1:free",
     "prime-intellect/intellect-4:free",
+    "liquid/lfm-3-1.7b:free",
     "openrouter/free",
 )
 RATE_LIMIT_COOLDOWN_S = 60
@@ -163,7 +164,10 @@ def _ordered_models(now: float | None = None) -> list[str]:
     base = {m: i for i, m in enumerate(OPENROUTER_MODELS)}
     return sorted(live, key=lambda m: (-_last_success.get(m, 0), base[m]))
 OPENROUTER_RETRY_MODEL = OPENROUTER_MODELS[1]
-ATTEMPT_TIMEOUT_S = 11
+ATTEMPT_TIMEOUT_S = 9
+MAX_ATTEMPTS_ORDINARY = 4
+MAX_ATTEMPTS_STAKES = 5
+MIN_REMAINING_S = 3
 SHORT_SYSTEM_BRAIN = (
     "You are Dovaria AI, a sharp, loyal live agent with your own memory "
     "and tools. Answer first in plain full sentences, expand fragments "
@@ -180,15 +184,15 @@ if not log.handlers:
     log.addHandler(_handler)
     log.setLevel(logging.INFO)
     log.propagate = False
-CRITIC_TIMEOUT_S = 12
-REVISE_TIMEOUT_S = 20  # further capped by remaining deadline
+CRITIC_TIMEOUT_S = 9
+REVISE_TIMEOUT_S = 9  # further capped by remaining deadline
 DRAFT_MAX_TOKENS = 1200
 CRITIC_MAX_TOKENS = 500
 REVISE_MAX_TOKENS = 1200
 # Critic needs its 12s plus a margin; revise needs at least this much
 # left or the draft ships unrevised.
-CRITIC_MIN_REMAINING_S = 14
-REVISE_MIN_REMAINING_S = 8
+CRITIC_MIN_REMAINING_S = 12
+REVISE_MIN_REMAINING_S = 6
 
 # Narrow stakes triggers only: a wrong claim here costs money, status, or
 # a deadline. Everyday words ("job", "best", "apply", "rate") deliberately
@@ -249,6 +253,56 @@ class TransientRouteError(RuntimeError):
         self.status = status
 
 
+class _Budget:
+    """Shared hard budget for ONE ask_partner: monotonic deadline plus a
+    total model-attempt cap across draft, critic, revise, every rotation
+    fall-through, Gemini fallback, and reasoning-param retry. Dec 22
+    cooldown45 still hung past 60s because urllib timeout is socket
+    inactivity (trickling data resets it), the 400 retry doubled an
+    attempt, and critic/revise each restarted a 9-model rotation."""
+    def __init__(self, deadline_s=ANSWER_DEADLINE_S, max_attempts=MAX_ATTEMPTS_ORDINARY):
+        self.started = time.monotonic()
+        self.deadline = self.started + deadline_s
+        self.deadline_s = deadline_s
+        self.max_attempts = max_attempts
+        self.used = 0
+        self.min_remaining = MIN_REMAINING_S if deadline_s >= 10 else 0.2
+    def remaining(self):
+        return self.deadline - time.monotonic()
+    def elapsed(self):
+        return time.monotonic() - self.started
+    def claim(self, label):
+        """Reserve one HTTP attempt; return its timeout or None."""
+        rem = self.remaining()
+        if self.used >= self.max_attempts or rem < self.min_remaining:
+            log.warning("budget stop label=%s used=%s/%s elapsed=%.1f remaining=%.1f",
+                        label, self.used, self.max_attempts, self.elapsed(), rem)
+            return None
+        self.used += 1
+        timeout = min(ATTEMPT_TIMEOUT_S, rem - 1) if self.deadline_s >= 10 else max(0.05, rem - 0.1)
+        log.info("attempt %s/%s model=%s timeout=%.1f elapsed=%.1f remaining=%.1f",
+                 self.used, self.max_attempts, label, timeout, self.elapsed(), rem)
+        return timeout
+
+
+def _run_attempt(fn, timeout, label):
+    """Run blocking HTTP in a daemon thread and abandon it at timeout.
+    Socket timeout alone does not bound total time; this does, so the
+    server always responds inside the deadline even if a provider
+    trickles bytes forever."""
+    box = {}
+    def target():
+        try: box["value"] = fn()
+        except BaseException as exc: box["error"] = exc
+    th = threading.Thread(target=target, daemon=True)
+    th.start(); th.join(timeout)
+    if th.is_alive():
+        log.warning("attempt abandoned model=%s after %.1fs", label, timeout)
+        raise TransientRouteError(f"{label} exceeded {timeout:.1f}s attempt cap")
+    if "error" in box: raise box["error"]
+    return box.get("value")
+
+
 def _is_free_openrouter_model(model: str) -> bool:
     return model == "openrouter/free" or model.endswith(":free")
 
@@ -271,7 +325,7 @@ def _content_text(content) -> str:
 def _openrouter_call(system: str, prompt: str, temperature: float,
                      timeout: float = DRAFT_TIMEOUT_S,
                      max_tokens: int = DRAFT_MAX_TOKENS,
-                     model: str = "openrouter/free") -> str:
+                     model: str = "openrouter/free", budget=None) -> str:
     if not _is_free_openrouter_model(model):
         raise PermissionError(
             f"Model '{model}' is not a free route. "
@@ -306,13 +360,17 @@ def _openrouter_call(system: str, prompt: str, temperature: float,
 
     try:
         try:
-            payload = _post(True)
+            payload = _run_attempt(lambda: _post(True), timeout, model)
         except urllib.error.HTTPError as exc:
             if exc.code != 400:
                 raise
-            log.warning("openrouter model=%s reasoning_param_rejected_400; "
-                        "retrying without", model)
-            payload = _post(False)
+            log.warning("openrouter model=%s reasoning_param_rejected_400", model)
+            if budget is not None:
+                retry_timeout = budget.claim(model + " (no-reasoning retry)")
+                if retry_timeout is None:
+                    raise TransientRouteError("no budget for reasoning retry")
+                timeout = retry_timeout
+            payload = _run_attempt(lambda: _post(False), timeout, model) if budget is not None else _post(False)
     except urllib.error.HTTPError as exc:
         # Detail goes to logs only; the user sees the honest offline line.
         log.warning("openrouter model=%s http_status=%s", model, exc.code)
@@ -355,91 +413,73 @@ def _openrouter_call(system: str, prompt: str, temperature: float,
 def _call(model: str, system: str, prompt: str, temperature: float,
           transport=None, timeout: float = DRAFT_TIMEOUT_S,
           max_tokens: int = DRAFT_MAX_TOKENS,
-          deadline: float | None = None) -> tuple[str, str]:
-    """One model call with free fallback. Returns (text, route).
-
-    deadline is a time.monotonic() instant; no attempt may run past it,
-    so fallback stacking cannot exceed the overall answer budget.
-    """
+          deadline: float | None = None, budget=None,
+          phase: str = "draft") -> tuple[str, str]:
+    """Model call(s) under the shared hard budget. Every HTTP attempt
+    (Gemini, each rotation model, reasoning retry) claims from the same
+    budget; timeout per attempt is min(9s, remaining-1s); blocking I/O
+    is abandoned at that cap via _run_attempt."""
     if model not in FREE_MODELS:
         raise PermissionError(
             f"Model '{model}' is not on the zero-pay allowlist. "
-            "Dovaria AI runs free routes only."
-        )
-    if transport is not None:  # tests inject a fake transport
-        return transport(model, system, prompt, temperature), "test"
-
-    def remaining() -> float:
-        if deadline is None:
-            return timeout
-        return min(timeout, deadline - time.monotonic())
-
+            "Dovaria AI runs free routes only.")
+    if budget is None:
+        budget = _Budget(ANSWER_DEADLINE_S, MAX_ATTEMPTS_ORDINARY)
+    if transport is not None:
+        att = budget.claim(f"transport:{phase}")
+        if att is None:
+            raise RuntimeError("No free route answered within the time budget.")
+        return _run_attempt(
+            lambda: transport(model, system, prompt, temperature),
+            att, f"transport:{phase}"), "test"
     errors = []
     if model != "openrouter/free" and os.environ.get("GEMINI_API_KEY"):
-        # Leave room for the OpenRouter fallback if Gemini stalls.
-        gemini_budget = remaining()
-        if os.environ.get("OPENROUTER_API_KEY"):
-            gemini_budget = min(gemini_budget, max(5.0, gemini_budget * 0.4))
-        if gemini_budget > 1:
+        att = budget.claim(model)
+        if att is not None:
             try:
-                return _gemini_call(model, system, prompt, temperature,
-                                    gemini_budget, max_tokens), "gemini"
-            except Exception as exc:  # free tier refused, quota, network
+                return _run_attempt(
+                    lambda: _gemini_call(model, system, prompt, temperature,
+                                         att, max_tokens), att, model), "gemini"
+            except Exception as exc:
                 errors.append(f"gemini: {type(exc).__name__}")
-    budget = remaining()
-    if budget <= 1:
-        raise RuntimeError("No free route answered within the time budget. "
-                           + "; ".join(errors or ["deadline reached"]))
-    # Fall through the free rotation: each attempt gets a short cap so
-    # an empty/stalling model cannot eat the deadline. Only exhausting
-    # every model (or the deadline) produces offline. Auth/config
-    # errors stop immediately: rotating cannot fix a bad key.
-    draft_system = system
-    rotation = _ordered_models()
-    for idx, or_model in enumerate(rotation):
-        budget = remaining()
-        if budget <= 2:
+    for or_model in _ordered_models():
+        att = budget.claim(or_model)
+        if att is None:
             break
-        attempts_left = len(rotation) - idx
-        attempt_budget = min(ATTEMPT_TIMEOUT_S, timeout, budget)
-        if attempts_left > 1:
-            # Keep at least ~6s for each later attempt.
-            attempt_budget = min(attempt_budget,
-                                 max(6.0, budget - 6.0 * (attempts_left - 1)))
+        att = min(att, timeout) if timeout else att
+        started = time.monotonic()
         try:
-            answer = _openrouter_call(draft_system, prompt, temperature,
-                                      attempt_budget, max_tokens,
-                                      model=or_model)
+            answer = _openrouter_call(system, prompt, temperature, att,
+                                      max_tokens, model=or_model,
+                                      budget=budget)
             _last_success[or_model] = time.monotonic()
             _cooldown_until.pop(or_model, None)
+            log.info("attempt ok model=%s phase=%s took=%.1f elapsed=%.1f remaining=%.1f used=%s/%s",
+                     or_model, phase, time.monotonic()-started,
+                     budget.elapsed(), budget.remaining(),
+                     budget.used, budget.max_attempts)
             return answer, "openrouter"
         except (EmptyReplyError, TransientRouteError) as exc:
             errors.append(f"{or_model}: {type(exc).__name__}")
-            # Cooldown across requests: do not hammer a 429 model again
-            # on the next message; empty-length models rest briefly too.
             if getattr(exc, "status", None) == 429:
-                _cooldown_until[or_model] = (time.monotonic()
-                                             + RATE_LIMIT_COOLDOWN_S)
-                pause = random.uniform(0.2, 0.6)
-                if remaining() > pause + 4:
-                    time.sleep(pause)
+                _cooldown_until[or_model] = time.monotonic() + RATE_LIMIT_COOLDOWN_S
             elif isinstance(exc, EmptyReplyError):
-                _cooldown_until[or_model] = (time.monotonic()
-                                             + EMPTY_COOLDOWN_S)
-            log.warning("openrouter %s failed (%s); falling through",
-                        or_model, type(exc).__name__)
+                _cooldown_until[or_model] = time.monotonic() + EMPTY_COOLDOWN_S
+            log.warning("attempt failed model=%s phase=%s err=%s took=%.1f elapsed=%.1f remaining=%.1f used=%s/%s",
+                        or_model, phase, type(exc).__name__,
+                        time.monotonic()-started, budget.elapsed(),
+                        budget.remaining(), budget.used, budget.max_attempts)
             continue
-        except Exception as exc:  # auth/config: rotation cannot help
+        except Exception as exc:
             errors.append(f"{or_model}: {type(exc).__name__}")
-            raise RuntimeError("No free route answered. "
-                               + "; ".join(errors)) from exc
+            raise RuntimeError("No free route answered. " + "; ".join(errors)) from exc
     raise RuntimeError("No free route answered. " + "; ".join(errors or ["no key connected"]))
 
 
 def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
                 verify_pass: bool = True, history: list | None = None,
                 person_id: str | None = None, memory=None,
-                transport=None) -> BrainReply:
+                transport=None, deadline_s: float = ANSWER_DEADLINE_S) -> BrainReply:
     """Ask Dovaria AI. History and long-term memory are per person."""
     history = list(history or [])
 
@@ -466,14 +506,16 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
         context += "Conversation so far:\n" + "\n".join(lines) + "\n\n"
     full_prompt = context + prompt
 
-    started = time.monotonic()
-    deadline = started + ANSWER_DEADLINE_S
+    stakes = needs_critic(prompt)
+    budget = _Budget(deadline_s,
+                     MAX_ATTEMPTS_STAKES if stakes else MAX_ATTEMPTS_ORDINARY)
+    deadline = budget.deadline
     try:
-        draft_system = SYSTEM_BRAIN if needs_critic(prompt) else SHORT_SYSTEM_BRAIN
+        draft_system = SYSTEM_BRAIN if stakes else SHORT_SYSTEM_BRAIN
         draft, route = _call(model, draft_system, full_prompt, 0.3, transport,
                              timeout=DRAFT_TIMEOUT_S,
                              max_tokens=DRAFT_MAX_TOKENS,
-                             deadline=deadline)
+                             budget=budget, phase="draft")
     except (RuntimeError, PermissionError) as exc:
         text = (
             "Offline mode: no free model route answered, so I will not fake "
@@ -488,25 +530,27 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
     # deadline remains. It can never push the answer past the deadline:
     # its timeout is capped by remaining time, and revise runs only if
     # real time remains after the critique, else the draft ships.
-    if (verify_pass and draft and needs_critic(prompt)
-            and deadline - time.monotonic() >= CRITIC_MIN_REMAINING_S):
+    if (verify_pass and draft and stakes
+            and budget.remaining() >= CRITIC_MIN_REMAINING_S
+            and budget.used < budget.max_attempts):
         try:
             notes, _ = _call(model, CRITIC_BRAIN,
                              f"User prompt:\n{prompt}\n\nDraft:\n{draft}",
                              0.1, transport, timeout=CRITIC_TIMEOUT_S,
                              max_tokens=CRITIC_MAX_TOKENS,
-                             deadline=deadline)
+                             budget=budget, phase="critic")
         except Exception:
             notes = "PASS"  # critic unavailable: ship draft, never block on it
         if (notes.strip() and notes.strip() != "PASS"
-                and deadline - time.monotonic() >= REVISE_MIN_REMAINING_S):
+                and budget.remaining() >= REVISE_MIN_REMAINING_S
+                and budget.used < budget.max_attempts):
             try:
                 fixed, _ = _call(
                     model, REVISE_BRAIN,
                     f"User prompt:\n{prompt}\n\nDraft:\n{draft}\n\nCritique:\n{notes}",
                     0.2, transport, timeout=REVISE_TIMEOUT_S,
                     max_tokens=REVISE_MAX_TOKENS,
-                    deadline=deadline)
+                    budget=budget, phase="revise")
                 if fixed:
                     text, revised = fixed, True
             except Exception:
