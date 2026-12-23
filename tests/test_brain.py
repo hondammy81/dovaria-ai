@@ -129,11 +129,12 @@ def test_empty_reply_retries_once_on_free_model(monkeypatch):
     assert r.text == "I am Dovaria AI."
     assert r.route == "openrouter"
     assert len(calls) == 2
-    assert calls[0]["model"] == "openrouter/free"
+    assert calls[0]["model"].endswith(":free")
     assert calls[1]["model"].endswith(":free")
     assert calls[1]["model"] != calls[0]["model"]
-    # Retry uses the simplified system prompt, not the full charter.
-    assert calls[1]["system"] == brain.RETRY_SYSTEM_BRAIN
+    # Ordinary chat uses the short system prompt, not the full charter.
+    assert calls[0]["system"] == brain.SHORT_SYSTEM_BRAIN
+    assert calls[1]["system"] == brain.SHORT_SYSTEM_BRAIN
     # First attempt is capped so the retry fits the overall deadline.
     assert calls[0]["timeout"] < brain.ANSWER_DEADLINE_S
 
@@ -171,3 +172,35 @@ def test_history_carried():
     r2 = ask_partner("What is my name?", history=r1.history, transport=t)
     assert len(r2.history) == 4
     assert r2.history[0]["text"] == "My name is Tboy"
+
+
+def test_rotation_falls_through_several_models(monkeypatch):
+    import dovaria_ai.brain as brain
+    calls = _patch_openrouter(monkeypatch, [
+        brain.EmptyReplyError("empty"),
+        brain.TransientRouteError("429"),
+        brain.EmptyReplyError("empty"),
+        "Finally answered."])
+    r = ask_partner("Say hello.")
+    assert r.text == "Finally answered."
+    assert len(calls) == 4
+    assert len({c["model"] for c in calls}) == 4
+    assert all(c["model"].endswith(":free") or c["model"] == "openrouter/free"
+               for c in calls)
+    assert all(c["timeout"] <= brain.ATTEMPT_TIMEOUT_S for c in calls)
+
+
+def test_offline_only_after_rotation_exhausted(monkeypatch):
+    import dovaria_ai.brain as brain
+    calls = _patch_openrouter(
+        monkeypatch,
+        [brain.EmptyReplyError("empty")] * len(brain.OPENROUTER_MODELS))
+    r = ask_partner("Say hello.")
+    assert r.route == "offline"
+    assert len(calls) == len(brain.OPENROUTER_MODELS)
+
+
+def test_think_blocks_stripped():
+    import dovaria_ai.brain as brain
+    assert brain._content_text("<think>secret plan</think>Hello.") == "Hello."
+    assert brain._content_text("plain") == "plain"
