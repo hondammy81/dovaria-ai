@@ -35,3 +35,17 @@ def test_reminder_and_open():
     a.talk("dammy", "remind me in 2 hours to call the bank")
     r = a.talk("dammy", "what's open?")
     assert "call the bank" in r["reply"]
+
+
+def test_places_command_parses_place_and_query(monkeypatch):
+    import dovaria_ai.services as services
+    seen = {}
+    def fake_places(place, query):
+        seen.update(place=place, query=query)
+        return [{"name": "Bean", "display_name": "Bean, Southfield",
+                 "latitude": 42.47, "longitude": -83.29}]
+    monkeypatch.setattr(services, "places_near", fake_places)
+    a = make_agent()
+    r = a.talk("dammy", "places near Southfield, MI: coffee")
+    assert seen == {"place": "Southfield, MI", "query": "coffee"}
+    assert "Bean" in r["reply"]

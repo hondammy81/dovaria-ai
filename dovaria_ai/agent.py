@@ -323,8 +323,19 @@ class DovariaAI:
         m = re.match(r"^(?:places|find places|nearby|map)(?: for| near| in)?[: ]+(.+)", msg, re.I)
         if m:
             from .services import places_near
+            raw = m.group(1).strip()
+            # "places near Southfield, MI: coffee" and
+            # "places: coffee near Southfield, MI" both work.
+            near = re.match(r"^(.+?)\s+near\s+(.+)$", raw, re.I)
+            colon = re.match(r"^(.+?):\s*(.+)$", raw)
+            if near:
+                query, place = near.group(1).strip(), near.group(2).strip()
+            elif colon:
+                place, query = colon.group(1).strip(), colon.group(2).strip()
+            else:
+                place = query = raw
             try:
-                places = places_near(m.group(1).strip(), m.group(1).strip())
+                places = places_near(place, query)
             except Exception as exc:
                 return self._reply(person_id, msg, f"Places failed: {exc}", route="places")
             if not places:

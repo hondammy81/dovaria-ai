@@ -48,7 +48,7 @@ Structured tool routing runs before the model:
   execution), "stats: 10, 20, 30", word count, JSON check, SHA-256.
 - Tasks and goals: "add task:", "add goal:", "complete task N: proof",
   "kill task N: reason", Goals view. Reminders surface in app and
-  chat when due; phone push is not wired yet.
+  chat when due; Web Push when VAPID keys are set (below).
 - Memory controls: Memory view, "what do you remember", "forget N",
   export JSON (`/api/memory/export`). Per person, isolated.
 - Abilities view and `/api/capabilities`: live now vs needs the
@@ -72,7 +72,7 @@ Structured tool routing runs before the model:
 - Feed, ideas, tracking, group rooms (invite codes), approvals queue,
   per-person encrypted vault (passphrase never stored), parallel
   workers ("parallel: <topic>"), memory consolidation.
-- Weather/places/maps: Open-Meteo + OpenStreetMap Nominatim, free.
+- Weather/places/maps: Open-Meteo (wttr.in fallback) + OpenStreetMap Nominatim, free.
   Shopping/travel/restaurant/ticket: search with links, never books.
 - Office: create/read xlsx, docx, pptx; PDF text extraction; OCR via
   vision on page images; downloadable HTML app/page generator.
@@ -132,7 +132,7 @@ Without the key it still runs; live answers wait for the key.
 Tests (no key needed, fake transport):
 
 ```bash
-python3 -c "import tests.test_brain, tests.test_agent"  # or pytest if installed
+python3 -m pytest tests -q
 ```
 
 ## Deploy on Render (free)
@@ -140,7 +140,7 @@ python3 -c "import tests.test_brain, tests.test_agent"  # or pytest if installed
 1. Push this folder to a GitHub repo (public or private).
 2. On render.com: New, then Blueprint, connect the repo. Render reads
    `render.yaml` and creates the free web service `dovaria-ai`.
-   Or: New, then Web Service, runtime Python, build command `true`,
+   Or: New, then Web Service, runtime Python, build command `pip install -r requirements.txt`,
    start command `python3 app.py`, plan Free.
 3. In the service, open Environment and add:
    `OPENROUTER_API_KEY` with the Dovaria AI key from

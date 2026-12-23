@@ -43,7 +43,7 @@ def capability_report() -> dict:
         {"name": "Calculator and data tools", "detail": "Safe arithmetic, "
          "statistics, word count, JSON check"},
         {"name": "Tasks, goals, reminders", "detail": "Stored per person; "
-         "shown in app. No phone push yet"},
+         "shown in app; Web Push when VAPID keys are set"},
         {"name": "Memory controls", "detail": "View, export, and delete "
          "your own memory"},
         {"name": "Streaming replies", "detail": "Reply delivered in chunks "
