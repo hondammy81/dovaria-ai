@@ -2,6 +2,8 @@
 
 # Dovaria AI
 
+![Dovaria AI live, free routes](https://img.shields.io/badge/Dovaria%20AI-Live%20%C2%B7%20free%20routes-e2703a?style=flat-square&labelColor=0d1117)
+
 **A standalone live agent on free routes only.**
 
 Chat first · Search · Per-person memory · Tasks · Tools · Voice
