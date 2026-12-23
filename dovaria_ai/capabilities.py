@@ -14,6 +14,16 @@ from typing import Protocol, runtime_checkable
 
 def capability_report() -> dict:
     groq = bool(os.environ.get("GROQ_API_KEY"))
+    tavily = bool(os.environ.get("TAVILY_API_KEY", "").strip())
+    exa = bool(os.environ.get("EXA_API_KEY", "").strip())
+    keyed = [n for n, on in (("Tavily basic", tavily),
+                              ("Exa lite", exa)) if on]
+    search_detail = (
+        (", then ".join(keyed) + " first when keyed; " if keyed else
+         "Tavily basic then Exa lite first if their free keys are set; ")
+        + "Brave and DuckDuckGo merged, Bing and Marginalia fill gaps; "
+          "results relevance-filtered, exact-phrase retry on keyless "
+          "routes only, junk refused")
     openrouter = bool(os.environ.get("OPENROUTER_API_KEY"))
     live = [
         {"name": "Chat with memory", "detail": "Free model routes: "
@@ -24,7 +34,7 @@ def capability_report() -> dict:
          "and synthesis, no key"},
         {"name": "Image generation", "detail": "Pollinations free route; "
          "prompt is sent to Pollinations"},
-        {"name": "Web search", "detail": "Brave and DuckDuckGo preferred and merged, Bing and Marginalia fill gaps; results relevance-filtered, exact-phrase retry, junk refused"},
+        {"name": "Web search", "detail": search_detail},
         {"name": "Read public pages", "detail": "SSRF-guarded fetch, "
          "text extraction, source link kept"},
         {"name": "File upload", "detail": "Text, markdown, CSV, JSON read "

@@ -1,4 +1,6 @@
 import sys
+
+import pytest
 import tempfile
 from pathlib import Path
 
@@ -13,6 +15,13 @@ from dovaria_ai.tasks import TaskStore
 from dovaria_ai.tools import (calculate, csv_summary, json_check,
                               number_stats, word_count)
 from dovaria_ai.webtools import UnsafeURLError, html_to_text, validate_public_url
+
+
+@pytest.fixture(autouse=True)
+def _no_search_keys(monkeypatch):
+    # Keyed search must never fire from ambient environment in tests.
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
 
 
 def make_agent():
@@ -397,3 +406,163 @@ def test_vision_all_routes_fail_with_safe_detail(monkeypatch):
         assert "Groq HTTP 403" in message and "Pollinations HTTP 403" in message
         assert "groq-secret-value" not in message
         assert "base64,AAAA" not in message
+
+
+def test_tavily_request_shape_and_parser(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-not-real")
+    seen = {}
+
+    def fake_post(url, payload, headers):
+        seen.update(url=url, payload=payload, headers=headers)
+        return {"query": "Dovaria AI", "results": [
+            {"title": "Dovaria AI", "url": "https://dovaria-ai.onrender.com/",
+             "content": "A live agent", "score": 0.9},
+            {"title": "Bad", "url": "javascript:alert(1)", "content": "x"},
+            {"title": "Dup", "url": "https://dovaria-ai.onrender.com/",
+             "content": "y"}]}
+
+    monkeypatch.setattr(webtools, "_api_post_json", fake_post)
+    results = webtools._tavily_search("Dovaria AI", 6)
+    assert results == [{"title": "Dovaria AI",
+                        "url": "https://dovaria-ai.onrender.com/",
+                        "snippet": "A live agent"}]
+    assert seen["url"] == "https://api.tavily.com/search"
+    assert seen["payload"]["search_depth"] == "basic"
+    assert seen["payload"]["max_results"] == 6
+    assert seen["payload"]["include_answer"] is False
+    assert seen["payload"]["include_raw_content"] is False
+    assert seen["headers"]["Authorization"] == "Bearer tvly-test-not-real"
+
+
+def test_exa_request_shape_and_parser(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    monkeypatch.setenv("EXA_API_KEY", "exa-test-not-real")
+    seen = {}
+
+    def fake_post(url, payload, headers):
+        seen.update(url=url, payload=payload, headers=headers)
+        return {"results": [
+            {"title": "Dovaria AI", "url": "https://dovaria-ai.onrender.com/",
+             "highlights": ["A live agent", "with memory"]},
+            {"title": "Text only", "url": "https://example.com/",
+             "text": "fallback snippet"}]}
+
+    monkeypatch.setattr(webtools, "_api_post_json", fake_post)
+    results = webtools._exa_search("Dovaria AI", 25)
+    assert results[0]["snippet"] == "A live agent with memory"
+    assert results[1]["snippet"] == "fallback snippet"
+    assert seen["url"] == "https://api.exa.ai/search"
+    assert seen["payload"]["type"] == "lite"
+    assert seen["payload"]["numResults"] == 10  # capped, no extra cost
+    assert seen["payload"]["contents"] == {"highlights": True}
+    assert seen["headers"]["x-api-key"] == "exa-test-not-real"
+
+
+def test_keyed_search_first_and_conserves_credits(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-not-real")
+    monkeypatch.setenv("EXA_API_KEY", "exa-test-not-real")
+    calls = []
+    relevant = [{"title": f"Dovaria AI page {i}",
+                 "url": f"https://example.com/{i}",
+                 "snippet": "Dovaria AI live agent"} for i in range(3)]
+
+    def tavily(query, limit):
+        calls.append("Tavily")
+        return relevant + [{"title": "Harbor Freight",
+                            "url": "https://harborfreight.example/",
+                            "snippet": "Tools and coupons"}]
+
+    def never(name):
+        def run(query, limit):
+            calls.append(name)
+            return []
+        return run
+
+    monkeypatch.setattr(webtools, "_tavily_search", tavily)
+    monkeypatch.setattr(webtools, "_exa_search", never("Exa"))
+    monkeypatch.setattr(webtools, "_brave_search", never("Brave"))
+    monkeypatch.setattr(webtools, "_ddg_search", never("DuckDuckGo"))
+    results = webtools.web_search("Dovaria AI", limit=3)
+    # Tavily filled the list: Exa and keyless routes never spent a call,
+    # and the relevance filter still dropped Tavily's junk result.
+    assert calls == ["Tavily"]
+    assert len(results) == 3
+    assert all(r["source"] == "Tavily" for r in results)
+    assert all("Harbor" not in r["title"] for r in results)
+
+
+def test_keyed_search_short_list_uses_exa_then_html(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-not-real")
+    monkeypatch.setenv("EXA_API_KEY", "exa-test-not-real")
+    calls = []
+
+    def engine(name, results):
+        def run(query, limit):
+            calls.append(name)
+            return results
+        return run
+
+    monkeypatch.setattr(webtools, "_tavily_search", engine("Tavily", [
+        {"title": "Dovaria AI", "url": "https://example.com/a",
+         "snippet": "Dovaria AI agent"}]))
+    monkeypatch.setattr(webtools, "_exa_search", engine("Exa", [
+        {"title": "Dovaria AI guide", "url": "https://example.com/b",
+         "snippet": "Dovaria AI guide"}]))
+    monkeypatch.setattr(webtools, "_brave_search", engine("Brave", [
+        {"title": "Dovaria AI news", "url": "https://example.com/c",
+         "snippet": "Dovaria AI news"}]))
+    monkeypatch.setattr(webtools, "_ddg_search", engine("DuckDuckGo", []))
+    monkeypatch.setattr(webtools, "_bing_search", engine("Bing", []))
+    monkeypatch.setattr(webtools, "_marginalia_search",
+                        engine("Marginalia", []))
+    results = webtools.web_search("Dovaria AI", limit=3)
+    assert calls[:2] == ["Tavily", "Exa"]
+    assert [r["source"] for r in results] == ["Tavily", "Exa", "Brave"]
+
+
+def test_keyed_failure_falls_back_and_never_leaks_key(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-secret-test-value")
+    monkeypatch.setenv("EXA_API_KEY", "exa-secret-test-value")
+
+    def fail(status):
+        def run(query, limit):
+            raise webtools.UnsafeURLError("x", status=status)
+        return run
+
+    monkeypatch.setattr(webtools, "_tavily_search", fail(429))
+    monkeypatch.setattr(webtools, "_exa_search", fail(402))
+    monkeypatch.setattr(webtools, "_brave_search", lambda q, limit: [{
+        "title": "Dovaria AI", "url": "https://dovaria-ai.onrender.com/",
+        "snippet": "Live agent"}])
+    monkeypatch.setattr(webtools, "_ddg_search", lambda q, limit: [])
+    results = webtools.web_search("Dovaria AI")
+    assert results[0]["source"] == "Brave"
+
+    monkeypatch.setattr(webtools, "_brave_search", fail(503))
+    monkeypatch.setattr(webtools, "_ddg_search", fail(403))
+    monkeypatch.setattr(webtools, "_bing_search", fail(502))
+    monkeypatch.setattr(webtools, "_marginalia_search", fail(500))
+    try:
+        webtools.web_search("Dovaria AI")
+        raise AssertionError("search should fail after all routes")
+    except webtools.UnsafeURLError as exc:
+        message = str(exc)
+        assert "Tavily HTTP 429" in message
+        assert "Exa HTTP 402" in message
+        assert "tvly-secret-test-value" not in message
+        assert "exa-secret-test-value" not in message
+
+
+def test_capabilities_search_detail_reflects_keys(monkeypatch):
+    detail = [c["detail"] for c in capability_report()["live"]
+              if c["name"] == "Web search"][0]
+    assert "if their free keys are set" in detail
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-not-real")
+    detail = [c["detail"] for c in capability_report()["live"]
+              if c["name"] == "Web search"][0]
+    assert detail.startswith("Tavily basic first when keyed")
+    assert "Exa lite first" not in detail

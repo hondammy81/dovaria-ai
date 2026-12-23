@@ -1,5 +1,5 @@
 # Dovaria AI on Render, free tier. No secrets in this file:
-# OPENROUTER_API_KEY is entered in the Render dashboard only.
+# API keys are entered in the Render dashboard only.
 services:
   - type: web
     name: dovaria-ai
@@ -17,3 +17,7 @@ services:
         sync: false
       - key: GROQ_MODEL
         value: "openai/gpt-oss-120b"
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: EXA_API_KEY
+        sync: false

@@ -6,7 +6,7 @@ spoken replies, per-person memory, tasks and reminders underneath,
 and hard gates on send, submit, pay, account, and deploy. Free routes
 only. It stands alone: no platform banner, no third-party branding.
 
-## Tools (build all3, Dec 22, 2026)
+## Tools (build all4, Dec 22, 2026)
 
 Structured tool routing runs before the model:
 
@@ -14,16 +14,23 @@ Structured tool routing runs before the model:
   Pollinations Classic free route (keyless, one image per 45 seconds
   per network, 768x768 area cap, small logo on free images; the prompt
   is sent to Pollinations). Shown in chat with a download link.
-- Web search: "search for ..." via Brave and DuckDuckGo Lite first,
-  merged in parallel with en-US/US locale parameters; Bing HTML and
-  Marginalia public JSON fill gaps when the preferred routes are
-  rate-limited or return too little. Every candidate is
+- Web search: "search for ...". When `TAVILY_API_KEY` is set, Tavily
+  runs first at basic depth (1 credit; advanced is never used, no
+  answer, raw content, or images). When `EXA_API_KEY` is set, Exa
+  runs at lite type with highlights only, and only if Tavily left
+  the list short, so one question does not spend both free
+  allowances; results are capped at 10. The query is sent to
+  whichever keyed provider answers. Keyless Brave and DuckDuckGo
+  Lite then fill gaps, merged in parallel with en-US/US locale
+  parameters; Bing HTML and Marginalia public JSON fill further
+  when routes are rate-limited or return too little. Every candidate is
   relevance-scored on title, snippet, and URL against the query
   terms, duplicates across routes are merged, and clearly irrelevant
   results are dropped. Fewer than two relevant results triggers one
-  exact quoted-phrase retry on the routes that answered. If only
+  exact quoted-phrase retry on the keyless routes that answered
+  (keyed routes are never retried, to conserve credits). If only
   low-relevance pages come back, it says so instead of presenting
-  junk as matches. No key; results carry source links and the routes
+  junk as matches. Results carry source links and the routes
   that found them. "read <link>" fetches a public
   page through an SSRF guard (public addresses only, redirects
   re-validated, size and time capped) and summarizes with the source.
@@ -110,8 +117,10 @@ python3 -c "import tests.test_brain, tests.test_agent"  # or pytest if installed
    start command `python3 app.py`, plan Free.
 3. In the service, open Environment and add:
    `OPENROUTER_API_KEY` with the Dovaria AI key from
-   openrouter.ai, Settings, Keys. This is the one step only the owner
-   does; the key never goes in code or chat.
+   openrouter.ai, Settings, Keys. Optional free search keys:
+   `TAVILY_API_KEY` and `EXA_API_KEY`, each from that provider's own
+   dashboard; search works keyless without them. Keys are entered
+   by the owner only and never go in code or chat.
 4. Deploy. Open the service URL, check `/health` says
    `"brain": "live"`, then talk to it. On a phone, use Install app /
    Add to Home Screen to keep it as an app.

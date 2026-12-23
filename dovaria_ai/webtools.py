@@ -1,7 +1,11 @@
 """Web search and safe public page reading for Dovaria AI.
 
-Search is keyless and multi-route. Brave and DuckDuckGo Lite are tried
-first and merged when they answer; Bing HTML and Marginalia's public
+Search is multi-route. When TAVILY_API_KEY or EXA_API_KEY is set in
+the environment, that keyed route runs first (Tavily basic, then Exa
+lite only if Tavily returns too little relevant material, so free
+credits are not spent twice on one question). Otherwise, and as
+fallback or gap filler, Brave and DuckDuckGo Lite are tried and
+merged when they answer; Bing HTML and Marginalia's public
 JSON endpoint fill gaps when the preferred routes are rate-limited or
 return too little. Every candidate is relevance-scored against the
 query before it is shown, so a route returning unrelated pages cannot
@@ -17,6 +21,7 @@ import html
 import json
 import ipaddress
 import math
+import os
 import re
 import socket
 import unicodedata
@@ -339,6 +344,94 @@ def _marginalia_search(query: str, limit: int) -> list[dict]:
     return parse_marginalia_payload(payload, limit)
 
 
+TAVILY_SEARCH_URL = "https://api.tavily.com/search"
+EXA_SEARCH_URL = "https://api.exa.ai/search"
+
+
+def _api_post_json(url: str, payload: dict, headers: dict) -> dict:
+    """POST JSON to a fixed search API. Keys travel in headers only
+    and are never logged or included in error messages."""
+    request = urllib.request.Request(
+        url, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json",
+                 "User-Agent": _UA, **headers}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=12) as resp:
+            body = resp.read(MAX_PAGE_BYTES + 1)[:MAX_PAGE_BYTES]
+    except urllib.error.HTTPError as exc:
+        raise UnsafeURLError("Search API answered an error.",
+                             status=exc.code) from exc
+    except Exception as exc:
+        raise UnsafeURLError("Search API could not be reached.") from exc
+    try:
+        data = json.loads(body.decode("utf-8", "replace"))
+    except ValueError as exc:
+        raise UnsafeURLError("Search API returned unreadable data.") from exc
+    if not isinstance(data, dict):
+        raise UnsafeURLError("Search API returned unreadable data.")
+    return data
+
+
+def parse_tavily_payload(payload, limit: int = 6) -> list[dict]:
+    rows = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    return _dedupe([
+        _valid_result(row.get("title"), row.get("url"),
+                      row.get("content") or "")
+        for row in rows if isinstance(row, dict)], limit)
+
+
+def _tavily_search(query: str, limit: int) -> list[dict]:
+    key = os.environ.get("TAVILY_API_KEY", "").strip()
+    if not key:
+        raise UnsafeURLError("Tavily key is not set.")
+    # basic depth is 1 credit; advanced (2) is never used. No answer,
+    # raw content, or images: those add cost or latency for nothing
+    # the relevance filter needs.
+    payload = {"query": query[:400], "search_depth": "basic",
+               "max_results": max(1, min(10, limit)),
+               "include_answer": False, "include_raw_content": False,
+               "include_images": False, "chunks_per_source": 1}
+    data = _api_post_json(TAVILY_SEARCH_URL, payload,
+                          {"Authorization": f"Bearer {key}"})
+    return parse_tavily_payload(data, limit)
+
+
+def parse_exa_payload(payload, limit: int = 6) -> list[dict]:
+    rows = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    results = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        highlights = row.get("highlights")
+        if isinstance(highlights, list) and highlights:
+            snippet = " ".join(str(h) for h in highlights)
+        else:
+            snippet = row.get("text") or row.get("summary") or ""
+        results.append(_valid_result(row.get("title"), row.get("url"),
+                                     snippet))
+    return _dedupe(results, limit)
+
+
+def _exa_search(query: str, limit: int) -> list[dict]:
+    key = os.environ.get("EXA_API_KEY", "").strip()
+    if not key:
+        raise UnsafeURLError("Exa key is not set.")
+    # lite is Exa's low-cost type; results above 10 cost extra, so the
+    # count is capped at 10. Highlights only, no summary (extra cost,
+    # unsupported on lite) and no live-crawl parameters (rejected).
+    payload = {"query": query, "type": "lite",
+               "numResults": max(1, min(10, limit)),
+               "contents": {"highlights": True},
+               "userLocation": "US"}
+    data = _api_post_json(EXA_SEARCH_URL, payload, {"x-api-key": key})
+    return parse_exa_payload(data, limit)
+
+
+
 _STOPWORDS = {
     "a", "about", "an", "and", "are", "at", "be", "by", "do", "does",
     "find", "for", "from", "how", "i", "in", "is", "it", "look", "me",
@@ -566,15 +659,18 @@ def _run_engines(engines, query: str, fetch_limit: int,
 
 
 def web_search(query: str, limit: int = 6) -> list[dict]:
-    """Keyless search, merged and relevance-filtered.
+    """Search, merged and relevance-filtered.
 
-    Brave and DuckDuckGo Lite run first in parallel and are preferred
-    when they answer. Bing and Marginalia run to fill the list when
-    the preferred routes are rate-limited or return too little. If
-    fewer than two relevant results survive, the routes that answered
-    are retried once with the exact quoted phrase. Results that do
-    not clearly match the query are dropped; if everything that came
-    back is low-relevance, SearchQualityError says so instead of
+    Keyed routes run first when their environment keys are set:
+    Tavily basic, then Exa lite only if Tavily left the list short,
+    so one question does not spend both free allowances. Keyless
+    Brave and DuckDuckGo Lite then fill any remaining gap, and Bing
+    and Marginalia fill further. If fewer than two relevant results
+    survive, the keyless routes that answered are retried once with
+    the exact quoted phrase; keyed routes are never retried, to
+    conserve credits. Results that do not clearly match the query
+    are dropped whoever returned them; if everything that came back
+    is low-relevance, SearchQualityError says so instead of
     presenting junk as matches.
     """
     query = query.strip()[:200]
@@ -582,15 +678,35 @@ def web_search(query: str, limit: int = 6) -> list[dict]:
         raise UnsafeURLError("Search needs a query.")
     limit = max(1, min(10, int(limit)))
     fetch_limit = 10
+    keyed = tuple(
+        engine for engine, env in (
+            (("Tavily", _tavily_search, 6), "TAVILY_API_KEY"),
+            (("Exa", _exa_search, 5), "EXA_API_KEY"))
+        if os.environ.get(env, "").strip())
     preferred = (("Brave", _brave_search, 4),
                  ("DuckDuckGo", _ddg_search, 3))
     fallback = (("Bing", _bing_search, 2),
                 ("Marginalia", _marginalia_search, 1))
-    order = [name for name, _, _ in preferred + fallback]
+    order = [name for name, _, _ in keyed + preferred + fallback]
 
-    annotated, failures, succeeded = _run_engines(
-        preferred, query, fetch_limit)
-    results = _merge_and_rank(query, annotated, limit)
+    annotated, failures, succeeded = [], {}, []
+    results = []
+    for engine in keyed:
+        if len(results) >= limit:
+            break
+        more, more_failures, more_ok = _run_engines(
+            (engine,), query, limit)
+        annotated += more
+        failures.update(more_failures)
+        succeeded += more_ok
+        results = _merge_and_rank(query, annotated, limit)
+    if len(results) < limit:
+        more, more_failures, more_ok = _run_engines(
+            preferred, query, fetch_limit)
+        annotated += more
+        failures.update(more_failures)
+        succeeded += more_ok
+        results = _merge_and_rank(query, annotated, limit)
     if len(results) < limit:
         more, more_failures, more_ok = _run_engines(
             fallback, query, fetch_limit)
@@ -616,7 +732,7 @@ def web_search(query: str, limit: int = 6) -> list[dict]:
                              if name in failures)
     if annotated:
         message = (f"only low-relevance results came back for "
-                   f"\"{query}\" from the free search routes, so I am "
+                   f"\"{query}\" from the search routes, so I am "
                    f"not presenting them as matches. Try adding a "
                    f"place, an organization, or an exact phrase.")
         if failure_text:
@@ -625,6 +741,6 @@ def web_search(query: str, limit: int = 6) -> list[dict]:
     if failures and not all(v.endswith("no results")
                             for v in failures.values()):
         raise UnsafeURLError(
-            "every free search route failed (" + failure_text +
+            "every search route failed (" + failure_text +
             "). Try again in a few minutes.")
     return []
