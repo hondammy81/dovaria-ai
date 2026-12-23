@@ -11,16 +11,25 @@ alone: no platform banner, no third-party branding.
 - Brain: charter system prompt, draft, critic check, one rewrite if the
   critic finds material problems. Self-check notes never reach the user.
 - Route: OpenRouter free models only, under a zero-pay allowlist, and
-  conserved: one OpenRouter attempt per ordinary request (max two for
-  high-stakes prompts), because free variants cap at 20/min and 50/day
-  without credits and failed attempts count. A 429 stops OpenRouter
-  for that request. Optional Gemini free Flash-Lite if
-  `GEMINI_API_KEY` is set, optional Groq free tier if `GROQ_API_KEY`
-  is set, then Pollinations Classic (`openai-fast`, keyless, about
-  1 request per 30 seconds per IP) as last fallback.
-- Privacy: prompts normally go to OpenRouter only. On fallback they go
-  to Groq (only if its key is configured) or to Pollinations. Nothing
-  is sent to Pollinations when OpenRouter answers.
+  conserved: one OpenRouter attempt per request, because free variants
+  cap at 20/min and 50/day without credits and failed attempts count.
+  A 429 stops OpenRouter for that request. Optional Gemini free
+  Flash-Lite if `GEMINI_API_KEY` is set, optional Groq free tier if
+  `GROQ_API_KEY` is set, then two keyless fallbacks (verified live
+  Dec 22, 2026): Kilo AI Gateway free models (no key sent, up to
+  about 100 requests/hour/IP) and OVHcloud AI Endpoints anonymous
+  (no key sent, about 2 requests/minute/IP/model, model rotated per
+  request), then Pollinations Classic (`openai-fast`, keyless) last.
+  Total attempts per answer: at most 5 inside a 40 second deadline,
+  each fallback capped at 12 seconds.
+- Privacy: prompts normally go to OpenRouter only. When it cannot
+  answer, the same prompt goes to the next fallback in line: Groq
+  (only if its key is configured), Kilo, OVHcloud, then Pollinations.
+  Nothing is sent to a fallback when an earlier route answers. Kilo's
+  free models are flagged by Kilo as possibly training on prompts, so
+  treat the Kilo fallback as not private; OVHcloud anonymous and
+  Pollinations are third-party services with their own policies. Do
+  not send secrets or sensitive personal data to Dovaria AI.
 - Key: read from the environment only (`OPENROUTER_API_KEY`). No secret
   is in this repo. With no key, the agent says so plainly (offline mode)
   and still handles remember, remind, and what's-open locally.
