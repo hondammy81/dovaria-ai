@@ -1,4 +1,24 @@
+<div align="center">
+
 # Dovaria AI
+
+**A standalone live agent on free routes only.**
+
+Chat first · Search · Per-person memory · Tasks · Tools · Voice
+
+[**Live**](https://dovaria-ai.onrender.com) · [Health check](https://dovaria-ai.onrender.com/health)
+
+</div>
+
+> **Honest status:** this is actively being built. The free host sleeps, so
+> the first load can take a while. Chat, search, memory, accounts, tasks,
+> documents, weather, places, and code execution are live. Video, music, and
+> image editing routes exist but need provider credit to generate. Browser
+> control, payments, calls/texts, and health/home integrations are not built
+> yet. The full, current list is in the Abilities view and `/api/capabilities`
+> in the app itself, not just claimed here.
+
+---
 
 A live agent with its own face: clean chat first, side navigation
 (Search, Chat, Feed, Ideas, Goals, Memory, Abilities), voice in and
