@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(json.dumps({
                 "ok": True,
                 "brain": "live" if os.environ.get("OPENROUTER_API_KEY") else "offline-no-key",
-                "build": "retry45",
+                "build": "rotation45",
             }).encode(), "application/json")
         elif self.path == "/manifest.json":
             self._send(json.dumps({
