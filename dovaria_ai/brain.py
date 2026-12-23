@@ -130,7 +130,12 @@ POLLINATIONS_MODEL = "openai-fast"
 # Prompts=true on the models list) - disclosed in README privacy.
 KILO_URL = "https://api.kilo.ai/api/gateway/chat/completions"
 KILO_MODELS = (
+    "kilo-auto/free",
     "upstage/solar-mini-4-5-free",
+    "particle-ai/particle-1:free",
+    "liquid/lfm-3-1.7b:free",
+    "prime-intellect/intellect-4:free",
+    "nvidia/nemotron-3.5-lightning:free",
     "recursive/flint-v1.1:free",
     "reflection/beam-contributor",
 )
@@ -142,11 +147,15 @@ KILO_MODELS = (
 OVH_URL = ("https://oai.endpoints.kepler.ai.cloud.ovh.net"
            "/v1/chat/completions")
 OVH_MODELS = (
+    "Qwen3.5-9B",
+    "Mistral-Small-3.2-24B-Instruct-2506",
+    "gemma-4-26b-a4b",
+    "DeepSeek-V4.1-Flash-1017",
     "Qwen3.8-27B",
     "Meta-Llama-3_3-70B-Instruct",
-    "Mistral-Small-3.2-24B-Instruct-2506",
     "gpt-oss-20b",
-    "gemma-4-26b-a4b",
+    "laguna-xs-2.1",
+    "clef-flash",
 )
 import itertools as _itertools
 _kilo_cycle = _itertools.count()
@@ -200,6 +209,8 @@ RATE_LIMIT_COOLDOWN_S = 60
 EMPTY_COOLDOWN_S = 30
 _cooldown_until: dict[str, float] = {}
 _last_success: dict[str, float] = {}
+_or_cooldown_until = 0.0
+OR_ACCOUNT_COOLDOWN_S = 1800
 
 
 def _ordered_models(now: float | None = None) -> list[str]:
@@ -214,11 +225,11 @@ def _ordered_models(now: float | None = None) -> list[str]:
     return sorted(live, key=lambda m: (-_last_success.get(m, 0), base[m]))
 OPENROUTER_RETRY_MODEL = OPENROUTER_MODELS[1]
 ATTEMPT_TIMEOUT_S = 9
-MAX_ATTEMPTS_ORDINARY = 5
-MAX_ATTEMPTS_STAKES = 5
+MAX_ATTEMPTS_ORDINARY = 9
+MAX_ATTEMPTS_STAKES = 9
 MAX_OPENROUTER_ORDINARY = 1
 MAX_OPENROUTER_STAKES = 1
-FALLBACK_TIMEOUT_S = 12
+FALLBACK_TIMEOUT_S = 14
 MIN_REMAINING_S = 3
 SHORT_SYSTEM_BRAIN = (
     "You are Dovaria AI, a sharp, loyal live agent with your own memory "
@@ -238,7 +249,7 @@ if not log.handlers:
     log.propagate = False
 CRITIC_TIMEOUT_S = 9
 REVISE_TIMEOUT_S = 9  # further capped by remaining deadline
-DRAFT_MAX_TOKENS = 1200
+DRAFT_MAX_TOKENS = 700
 CRITIC_MAX_TOKENS = 500
 REVISE_MAX_TOKENS = 1200
 # Critic needs its 12s plus a margin; revise needs at least this much
@@ -471,7 +482,7 @@ def _compat_call(url, model, system, prompt, temperature, timeout,
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": prompt}],
         "temperature": temperature, "max_tokens": max_tokens}).encode()
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "DovariaAI/1.0 (+https://dovaria-ai.onrender.com)"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(url, data=body, headers=headers)
@@ -540,8 +551,12 @@ def _call(model: str, system: str, prompt: str, temperature: float,
                 errors.append(f"gemini: {type(exc).__name__}")
     # OpenRouter: conserve the counted free quota. One attempt
     # ordinary, max two stakes; 429 is account-level, stop at once.
+    global _or_cooldown_until
     for or_model in _ordered_models():
         if budget.or_used >= budget.or_cap:
+            break
+        if time.monotonic() < _or_cooldown_until:
+            log.info("route=openrouter status=skipped-account-cooldown")
             break
         if not os.environ.get("OPENROUTER_API_KEY"):
             log.info("route=openrouter status=skipped-no-key")
@@ -566,8 +581,9 @@ def _call(model: str, system: str, prompt: str, temperature: float,
             log.warning("route=openrouter model=%s status=%s http=%s",
                         or_model, type(exc).__name__,
                         getattr(exc, "status", None))
-            errors.append(f"{or_model}: {type(exc).__name__}")
+            errors.append(f"{or_model}: {type(exc).__name__}" + (f" HTTP {exc.status}" if getattr(exc,"status",None) else ""))
             if getattr(exc, "status", None) == 429:
+                _or_cooldown_until = time.monotonic() + OR_ACCOUNT_COOLDOWN_S
                 _cooldown_until[or_model] = time.monotonic() + RATE_LIMIT_COOLDOWN_S
                 log.warning("openrouter 429 account cap, no more OR attempts this request")
                 break
@@ -575,7 +591,7 @@ def _call(model: str, system: str, prompt: str, temperature: float,
                 _cooldown_until[or_model] = time.monotonic() + EMPTY_COOLDOWN_S
             continue
         except Exception as exc:
-            errors.append(f"{or_model}: {type(exc).__name__}")
+            errors.append(f"{or_model}: {type(exc).__name__}" + (f" HTTP {exc.status}" if getattr(exc,"status",None) else ""))
             break
     # Fallback order (keyless40): Groq if keyed -> Kilo keyless ->
     # OVH anonymous (rotated model) -> Pollinations last. Each claims
@@ -598,7 +614,7 @@ def _call(model: str, system: str, prompt: str, temperature: float,
                         route, model, type(exc).__name__,
                         getattr(exc, "status", None),
                         time.monotonic() - started)
-            errors.append(f"{route}: {type(exc).__name__}")
+            errors.append(f"{route}: {type(exc).__name__}" + (f" HTTP {exc.status}" if getattr(exc,"status",None) else ""))
             return None
 
     groq_key = os.environ.get("GROQ_API_KEY")
@@ -606,25 +622,34 @@ def _call(model: str, system: str, prompt: str, temperature: float,
         hit = _fallback(GROQ_URL, GROQ_MODEL, "groq", key=groq_key)
         if hit:
             return hit
-    # Kilo: NO key header ever. One attempt; a second Kilo model only
-    # when Groq is unkeyed, keeping total attempts <=5 with room for
-    # OVH + Pollinations after it.
-    hit = _fallback(KILO_URL, _next_model(KILO_MODELS, _kilo_cycle), "kilo")
-    if hit:
-        return hit
-    if not groq_key and budget.used <= budget.max_attempts - 3:
-        hit = _fallback(KILO_URL, _next_model(KILO_MODELS, _kilo_cycle),
-                        "kilo")
+    # Race keyless routes in parallel waves (Dec 22 night: sequential
+    # attempts all failed fast from Render shared IP, and when they
+    # hang instead, sequential 12s caps waste the deadline). First
+    # success wins; later waves use fresh rotated models. Kilo: NO
+    # key header ever. Pollinations joins wave 2 (402 from Render
+    # observed, still a chance, never blocks wave 1).
+    def _race(specs):
+        import concurrent.futures as _cf
+        with _cf.ThreadPoolExecutor(max_workers=len(specs)) as ex:
+            futs = {ex.submit(_fallback, url, model, route): route
+                    for url, model, route in specs}
+            for fut in _cf.as_completed(futs):
+                hit = fut.result()
+                if hit:
+                    return hit
+        return None
+
+    for wave in range(3):
+        if budget.remaining() < MIN_REMAINING_S:
+            break
+        specs = [(KILO_URL, _next_model(KILO_MODELS, _kilo_cycle), "kilo"),
+                 (OVH_URL, _next_model(OVH_MODELS, _ovh_cycle), "ovh")]
+        if wave == 1:
+            specs.append((POLLINATIONS_URL, POLLINATIONS_MODEL,
+                          "pollinations"))
+        hit = _race(specs)
         if hit:
             return hit
-    hit = _fallback(OVH_URL, _next_model(OVH_MODELS, _ovh_cycle), "ovh")
-    if hit:
-        return hit
-    # Pollinations Classic last: 402 from Render's shared IP observed,
-    # kept only as a final keyless chance inside the deadline.
-    hit = _fallback(POLLINATIONS_URL, POLLINATIONS_MODEL, "pollinations")
-    if hit:
-        return hit
     raise RuntimeError("No free route answered. " + "; ".join(errors or ["no key connected"]))
 
 

@@ -16,6 +16,8 @@ from .tasks import TaskStore
 _REMIND_RE = re.compile(r"\bremind me (?:in (\d+) (minute|hour|day)s? )?to (.+)", re.I)
 _REMEMBER_RE = re.compile(r"\bremember (?:that )?(.+)", re.I)
 _TASKS_RE = re.compile(r"\b(what('s| is) (open|due)|my tasks|open loops)\b", re.I)
+_GREET_RE = re.compile(r"^(hi|hello|hey|yo|good (morning|afternoon|evening))[!. ]*$", re.I)
+_NAME_RE = re.compile(r"^(?:i'?m|i am|my name is) ([A-Za-z][A-Za-z' -]{0,30})[!. ]*$", re.I)
 
 
 class DovariaAI:
@@ -28,6 +30,21 @@ class DovariaAI:
 
     def talk(self, person_id: str, message: str) -> dict:
         msg = message.strip()
+
+        # Local basics never depend on a model route (Dec 22 night:
+        # "hello" answered, then "I'm dammy" went offline when every
+        # free route failed). Greeting and name intro are handled
+        # here, and the name is remembered for this person only.
+        if _GREET_RE.match(msg):
+            return self._reply(person_id, msg,
+                               "Hello. Dovaria AI here. What are we working on?")
+        m = _NAME_RE.match(msg)
+        if m:
+            name = m.group(1).strip().title()
+            self.memory.remember(person_id, "fact", f"Name is {name}")
+            return self._reply(person_id, msg,
+                               f"Good to meet you, {name}. I have that saved "
+                               "for you only. What are we working on?")
 
         m = _REMIND_RE.search(msg)
         if m:

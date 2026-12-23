@@ -120,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Keyless Kilo/OVH fallbacks answer even with no
                 # OpenRouter key, so the brain is live either way.
                 "brain": "live",
-                "build": "keyless40",
+                "build": "race9",
             }).encode(), "application/json")
         elif self.path == "/manifest.json":
             self._send(json.dumps({
