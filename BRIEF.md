@@ -65,3 +65,5 @@ all9 answer: tower carries through as envelope background with
 blended edges; Feed opens with weather or place prompt, feed prompt
 editor and generate, open loops, ideas, activity; every section has
 inline create/act, not "say it in chat".
+
+all10, Dec 23 2026: Dammy directed Ember concept picture, glowing ember before tower, as cover and envelope layer inside. Replaces prior tower image, compressed webp, sections unchanged.
