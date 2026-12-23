@@ -81,8 +81,9 @@ def capability_report(platform_status: dict | None = None) -> dict:
         {"name": "Office files", "detail": "Create and read xlsx, docx, "
          "pptx; read PDF text; OCR via vision on page images; "
          "downloadable HTML app/page generator"},
-        {"name": "Code execution", "detail": "Python/JavaScript in the "
-         "Wandbox sandbox; code is sent to Wandbox; no local shell"},
+        {"name": "Code execution", "detail": "Python/JavaScript in a "
+         "free external sandbox (Paiza.IO, then Judge0, then Wandbox); "
+         "code is sent there; no local shell"},
         {"name": "Avatar", "detail": "Via the free image route"},
         {"name": "Vault and approvals", "detail": "Per-person encrypted "
          "vault (your passphrase) and an approvals queue"},
@@ -112,15 +113,17 @@ def capability_report(platform_status: dict | None = None) -> dict:
          "still needs the owner's OAuth client id/secret on the "
          "server, then each person connects only their own account"},
         {"name": "Video, music, image editing", "detail":
-         "Pollinations key configured" if pollinations else
-         "Needs a free POLLINATIONS_API_KEY on the server; no verified "
-         "keyless route"},
+         "Pollinations key configured, but video/music models are "
+         "paid-only and image editing costs pollen; at 0 pollen "
+         "balance these do not generate" if pollinations else
+         "Needs a POLLINATIONS_API_KEY plus pollen credit; video/"
+         "music are paid-only, no verified free route"},
     ]
     not_built = [
         {"name": "Browser control and website actions", "detail": "Reads "
          "public pages only; does not click, sign in, or submit as you"},
         {"name": "Its own computer and terminal", "detail": "No shell; "
-         "code runs only in the external Wandbox sandbox"},
+         "code runs only in an external sandbox (Paiza/Judge0/Wandbox)"},
         {"name": "Payments and wallet", "detail": "Never without the "
          "person's own explicit go and their own payment route"},
         {"name": "Calls and texts", "detail": "Needs a telephony provider "

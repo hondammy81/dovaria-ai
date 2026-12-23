@@ -234,25 +234,41 @@ WANDBOX_LIST = json_body([
 ])
 
 
-def test_run_code_python_resolves_compiler_and_maps_result():
+def _http_error(code):
+    return urllib.error.HTTPError("https://x", code, "err", {}, None)
+
+
+def test_run_code_paiza_first():
     opener = FakeOpener([
-        ("wandbox.org/api/list.json", WANDBOX_LIST, "application/json"),
-        ("wandbox.org/api/compile.json", json_body({
-            "status": "0", "program_output": "42\n", "program_error": "",
-            "signal": ""}), "application/json"),
+        ("api.paiza.io/runners/create", json_body({"id": "r1"}),
+         "application/json"),
+        ("api.paiza.io/runners/get_details", json_body({
+            "status": "completed", "stdout": "42\n", "stderr": "",
+            "exit_code": "0"}), "application/json"),
     ])
     result = services.run_code("python", "print(6*7)", opener=opener)
-    assert result["stdout"] == "42\n"
-    assert result["status"] == 0
-    assert result["compiler"] == "cpython-3.13.18"
-    assert "Wandbox" in result["note"]
-    payload = json.loads(opener.requests[-1].data.decode())
-    assert payload == {"compiler": "cpython-3.13.18", "code": "print(6*7)",
-                       "stdin": "", "save": False}
+    assert result["stdout"] == "42\n" and result["status"] == 0
+    assert result["provider"] == "Paiza.IO"
+    form = urllib.parse.parse_qs(opener.requests[0].data.decode())
+    assert form["language"] == ["python3"]
+    assert form["api_key"] == ["guest"]
 
 
-def test_run_code_javascript_and_stderr():
+def test_run_code_falls_back_to_judge0_then_wandbox():
     opener = FakeOpener([
+        ("api.paiza.io", _http_error(403), "application/json"),
+        ("ce.judge0.com/submissions/", json_body({
+            "status": {"id": 3}, "stdout": "42\n", "stderr": None,
+            "exit_code": 0}), "application/json"),
+        ("ce.judge0.com/submissions", json_body({"token": "t1"}),
+         "application/json"),
+    ])
+    result = services.run_code("js", "console.log(6*7)", opener=opener)
+    assert result["provider"] == "Judge0" and result["stdout"] == "42\n"
+
+    opener = FakeOpener([
+        ("api.paiza.io", _http_error(403), "application/json"),
+        ("ce.judge0.com", _http_error(502), "application/json"),
         ("wandbox.org/api/list.json", WANDBOX_LIST, "application/json"),
         ("wandbox.org/api/compile.json", json_body({
             "status": "1", "program_output": "",
@@ -260,9 +276,20 @@ def test_run_code_javascript_and_stderr():
          "application/json"),
     ])
     result = services.run_code("js", "x", opener=opener)
+    assert result["provider"] == "Wandbox"
     assert result["compiler"] == "nodejs-22.2.0"
     assert result["status"] == 1
     assert "ReferenceError" in result["stderr"]
+
+
+def test_run_code_all_sandboxes_fail_honestly():
+    opener = FakeOpener([
+        ("api.paiza.io", _http_error(403), "application/json"),
+        ("ce.judge0.com", _http_error(502), "application/json"),
+        ("wandbox.org", _http_error(403), "application/json"),
+    ])
+    with pytest.raises(ValueError, match="All code sandboxes failed"):
+        services.run_code("python", "print(1)", opener=opener)
 
 
 def test_run_code_guards():
@@ -340,3 +367,10 @@ def test_pollinations_image_edit_needs_source_and_kind_guard(monkeypatch):
     with pytest.raises(ValueError, match="video, music, or image-edit"):
         services.pollinations_media("hologram", "x", opener=opener)
     assert opener.requests == []
+
+def test_pollinations_credit_error_is_honest(monkeypatch):
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "sk-test-not-real")
+    opener = FakeOpener([("gen.pollinations.ai/video/",
+                          _http_error(402), "application/json")])
+    with pytest.raises(ValueError, match="pollen credit"):
+        services.pollinations_media("video", "sunset", opener=opener)

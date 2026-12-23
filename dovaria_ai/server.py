@@ -24,7 +24,7 @@ from .documents import get_artifact
 
 AGENT = DovariaAI()
 PLATFORM = AGENT.platform
-BUILD = "all6"
+BUILD = "all7"
 MAX_BODY = 6_000_000
 _RATE: dict[str, list[float]] = {}
 _RATE_LOCK = threading.Lock()

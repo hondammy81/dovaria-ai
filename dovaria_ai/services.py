@@ -19,16 +19,25 @@ Endpoints verified against provider docs on 2026-12-23:
   (model ``canopylabs/orpheus-v1-english``, input max 200 characters,
   ``response_format`` wav only for Orpheus; documented English voices:
   autumn, diana, hannah, austin, daniel, troy -- there is no "aura").
-- Wandbox ``GET https://wandbox.org/api/list.json`` to resolve current
-  compiler names (they carry exact versions and rot), then
-  ``POST https://wandbox.org/api/compile.json``.
+- Code sandboxes, tried in order: Paiza.IO guest runners
+  (``POST https://api.paiza.io/runners/create`` api_key=guest, then
+  poll get_details; verified live 2026-12-23 for python3/javascript),
+  Judge0 CE public (``POST https://ce.judge0.com/submissions`` then
+  poll by token; no key), then Wandbox
+  (``POST https://wandbox.org/api/compile.json``; returns HTTP 403
+  from some shared hosting IPs, so it is last). Piston public API is
+  whitelist-only since 2026-02-15 and is not used.
 - Pollinations (key required, ``POLLINATIONS_API_KEY``):
   video ``GET https://gen.pollinations.ai/video/{prompt}?model=veo&duration=4``
   returning MP4; music ``POST https://gen.pollinations.ai/v1/audio/speech``
   with ``model=elevenmusic``; image edit
   ``POST https://gen.pollinations.ai/v1/images/edits`` multipart with
   ``image`` file + ``prompt`` + ``model=kontext``, returning JSON
-  ``data[0].b64_json`` or ``data[0].url``.
+  ``data[0].b64_json`` or ``data[0].url``. Aliases veo / elevenmusic /
+  kontext verified in the live model catalogs 2026-12-23. BUT every
+  video and music model is paid_only and kontext costs 0.03 pollen,
+  so at 0 pollen balance these return a credit error; they are not
+  free and must not be claimed live without pollen.
 
 Keys travel in Authorization headers only, never in URLs, and are
 never logged or included in error messages. Provider error bodies are
@@ -60,6 +69,9 @@ GROQ_SPEECH_URL = "https://api.groq.com/openai/v1/audio/speech"
 WANDBOX_LIST_URL = "https://wandbox.org/api/list.json"
 WANDBOX_COMPILE_URL = "https://wandbox.org/api/compile.json"
 POLLINATIONS_BASE = "https://gen.pollinations.ai"
+PAIZA_CREATE_URL = "https://api.paiza.io/runners/create"
+PAIZA_DETAILS_URL = "https://api.paiza.io/runners/get_details"
+JUDGE0_URL = "https://ce.judge0.com/submissions"
 
 DEFAULT_WHISPER_MODEL = "whisper-large-v3-turbo"
 TTS_MODEL = "canopylabs/orpheus-v1-english"
@@ -496,8 +508,8 @@ def _wandbox_compiler(language, opener, timeout) -> str:
     return chosen
 
 
-def run_code(language, code, *, stdin="", opener=None, timeout=30) -> dict:
-    """Run Python or JavaScript on Wandbox. Returns a result dict.
+def _run_wandbox(language, code, stdin, opener, timeout) -> dict:
+    """Run on Wandbox (last fallback).
 
     The code is sent to Wandbox (wandbox.org), a third-party service,
     to compile and run -- never include secrets in it. Compiler names
@@ -546,10 +558,127 @@ def run_code(language, code, *, stdin="", opener=None, timeout=30) -> dict:
         "signal": data.get("signal") or "",
         "compiler": compiler,
         "language": _WANDBOX_LANGUAGES[language][0],
+        "provider": "Wandbox",
         "note": ("This code was sent to Wandbox (wandbox.org), a "
                  "third-party service, to run. Do not put secrets "
                  "in code sent there."),
     }
+
+
+_PAIZA_LANGUAGES = {"python": "python3", "py": "python3",
+                    "javascript": "javascript", "js": "javascript",
+                    "node": "javascript"}
+_JUDGE0_LANGUAGES = {"python": (109, "Python (3.13.2)"),
+                     "py": (109, "Python (3.13.2)"),
+                     "javascript": (102, "JavaScript (Node.js 22.08.0)"),
+                     "js": (102, "JavaScript (Node.js 22.08.0)"),
+                     "node": (102, "JavaScript (Node.js 22.08.0)")}
+
+
+def _run_paiza(language, code, stdin, opener, timeout) -> dict:
+    form = urllib.parse.urlencode({
+        "language": _PAIZA_LANGUAGES[language], "source_code": code,
+        "input": stdin, "api_key": "guest"}).encode()
+    request = _request(PAIZA_CREATE_URL, method="POST", data=form,
+                       headers={"Content-Type":
+                                "application/x-www-form-urlencoded"})
+    raw, _ = _open(request, opener, timeout, "Paiza.IO sandbox",
+                   MAX_JSON_BYTES)
+    try:
+        run_id = json.loads(raw.decode("utf-8", "replace"))["id"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ServiceError("Paiza.IO sandbox returned no run id.") from exc
+    deadline = time.monotonic() + max(timeout, 30)
+    while True:
+        url = PAIZA_DETAILS_URL + "?" + urllib.parse.urlencode(
+            {"id": run_id, "api_key": "guest"})
+        data = _get_json(url, opener, timeout, "Paiza.IO sandbox")
+        if isinstance(data, dict) and data.get("status") == "completed":
+            break
+        if time.monotonic() > deadline:
+            raise ServiceError("Paiza.IO sandbox run timed out.")
+        if opener is None:
+            time.sleep(1)
+    try:
+        status = int(data.get("exit_code"))
+    except (TypeError, ValueError):
+        status = None
+    stderr = "\n".join(x for x in (data.get("build_stderr"),
+                                    data.get("stderr")) if x)
+    return {"stdout": data.get("stdout") or "", "stderr": stderr,
+            "status": status, "signal": "",
+            "compiler": _PAIZA_LANGUAGES[language],
+            "language": _WANDBOX_LANGUAGES[language][0],
+            "provider": "Paiza.IO",
+            "note": ("This code was sent to Paiza.IO (api.paiza.io), "
+                     "a third-party sandbox, to run. Do not put "
+                     "secrets in code sent there.")}
+
+
+def _run_judge0(language, code, stdin, opener, timeout) -> dict:
+    lang_id, label = _JUDGE0_LANGUAGES[language]
+    raw, _ = _post_json(JUDGE0_URL + "?base64_encoded=false",
+                        {"source_code": code, "language_id": lang_id,
+                         "stdin": stdin},
+                        opener, timeout, "Judge0 sandbox")
+    try:
+        token = json.loads(raw.decode("utf-8", "replace"))["token"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ServiceError("Judge0 sandbox returned no token.") from exc
+    deadline = time.monotonic() + max(timeout, 30)
+    while True:
+        data = _get_json(
+            f"{JUDGE0_URL}/{urllib.parse.quote(str(token), safe='')}"
+            "?base64_encoded=false", opener, timeout, "Judge0 sandbox")
+        status_id = ((data.get("status") or {}).get("id")
+                     if isinstance(data, dict) else None)
+        if status_id not in (1, 2):  # 1 queued, 2 processing
+            break
+        if time.monotonic() > deadline:
+            raise ServiceError("Judge0 sandbox run timed out.")
+        if opener is None:
+            time.sleep(1)
+    stderr = "\n".join(x for x in (data.get("compile_output"),
+                                    data.get("stderr"),
+                                    data.get("message")) if x)
+    return {"stdout": data.get("stdout") or "", "stderr": stderr,
+            "status": data.get("exit_code"), "signal": "",
+            "compiler": label,
+            "language": _WANDBOX_LANGUAGES[language][0],
+            "provider": "Judge0",
+            "note": ("This code was sent to Judge0 (ce.judge0.com), "
+                     "a third-party sandbox, to run. Do not put "
+                     "secrets in code sent there.")}
+
+
+def run_code(language, code, *, stdin="", opener=None, timeout=30) -> dict:
+    """Run Python/JavaScript in a free external sandbox.
+
+    Order: Paiza.IO guest (verified live), Judge0 CE public, Wandbox
+    (403s from some shared hosting IPs). Code is sent to whichever
+    sandbox answers; never include secrets. No local shell, ever.
+    """
+    language = str(language or "").strip().lower()
+    if language not in _WANDBOX_LANGUAGES:
+        raise ValueError(
+            "Only python and javascript can be run here, not "
+            f"{language or 'an unnamed language'!r}.")
+    code = str(code or "")
+    if not code.strip():
+        raise ValueError("No code was provided to run.")
+    if len(code) > MAX_CODE_CHARS:
+        raise ValueError(
+            f"Code is capped at {MAX_CODE_CHARS} characters per run.")
+    stdin = str(stdin or "")
+    if len(stdin) > MAX_STDIN_CHARS:
+        raise ValueError(f"Stdin is capped at {MAX_STDIN_CHARS} characters.")
+    errors = []
+    for runner in (_run_paiza, _run_judge0, _run_wandbox):
+        try:
+            return runner(language, code, stdin, opener, timeout)
+        except ServiceError as exc:
+            errors.append(str(exc))
+    raise ServiceError("All code sandboxes failed: " + "; ".join(errors))
 
 
 # ------------------------------------------------------------------ media
@@ -600,6 +729,24 @@ def pollinations_media(kind, prompt, *, opener=None, timeout=180,
     if not prompt:
         raise ValueError(f"Pollinations {kind} needs a prompt.")
     auth = {"Authorization": f"Bearer {key}"}
+    try:
+        return _pollinations_media(kind, prompt, opener, timeout,
+                                   image_bytes, filename, ctype, model,
+                                   duration, instrumental, auth)
+    except ServiceError as exc:
+        if "HTTP 402" in str(exc) or "HTTP 403" in str(exc):
+            raise ServiceError(
+                f"Pollinations {kind} needs pollen credit: the key "
+                "is configured but the balance cannot cover this "
+                "model (video and music models are paid-only; "
+                "image editing costs pollen). Nothing was "
+                "generated.") from exc
+        raise
+
+
+def _pollinations_media(kind, prompt, opener, timeout, image_bytes,
+                        filename, ctype, model, duration,
+                        instrumental, auth):
 
     if kind == "video":
         if len(prompt) > 2_000:

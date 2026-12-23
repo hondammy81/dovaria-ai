@@ -356,7 +356,7 @@ class DovariaAI:
                                 "buy, or pay; that step stays yours.")
             result["route"] = "commerce-search"
             return result
-        # Code execution via Wandbox sandbox (code is sent there)
+        # Code execution via free external sandbox (Paiza/Judge0/Wandbox)
         m = re.match(r"^run (python|javascript|js)[: ]+\n?(.+)", msg, re.I | re.S)
         if m:
             from .services import run_code
@@ -365,7 +365,7 @@ class DovariaAI:
                 out = run_code(lang, m.group(2).strip()[:8000], timeout=90)
             except Exception as exc:
                 return self._reply(person_id, msg, f"Code run failed: {exc}", route="code")
-            text = (f"Ran {lang} in the Wandbox sandbox (your code was sent there).\n"
+            text = (f"Ran {lang} in the {out.get('provider','external')} sandbox (your code was sent there).\n"
                     f"Status: {out.get('status')}\nOutput:\n{out.get('stdout','')[:3000]}")
             if out.get("stderr"):
                 text += f"\nErrors:\n{out['stderr'][:2000]}"
@@ -373,7 +373,7 @@ class DovariaAI:
         if re.match(r"^(run|execute) (code|shell|bash|terminal)\b", low):
             return self._reply(person_id, msg,
                 "No arbitrary shell here. Say: run python: <code> and it runs "
-                "in the Wandbox sandbox, or run javascript: <code>.", route="code")
+                "in an external sandbox, or run javascript: <code>.", route="code")
         # Avatar via image route
         m = re.match(r"^(?:make|create|generate) (?:me )?an? avatar(?: of| for)?[: ]*(.*)", msg, re.I)
         if m:

@@ -6,7 +6,7 @@ spoken replies, per-person memory, tasks and reminders underneath,
 and hard gates on send, submit, pay, account, and deploy. Free routes
 only. It stands alone: no platform banner, no third-party branding.
 
-## Tools (build all6, Dec 23, 2026)
+## Tools (build all7, Dec 23, 2026)
 
 Structured tool routing runs before the model:
 
@@ -86,10 +86,11 @@ Structured tool routing runs before the model:
   vision on page images; downloadable HTML app/page generator.
 - Audio: Groq Whisper transcription and Orpheus voice notes/podcast
   audio when `GROQ_API_KEY` is set (free plan limits apply).
-- Code: Python/JavaScript in the Wandbox sandbox only (code is sent
-  to Wandbox). No local shell, ever.
-- Video/music/image editing: Pollinations gen routes when
-  `POLLINATIONS_API_KEY` is set; honest refusal without it.
+- Code: Python/JavaScript in a free external sandbox (Paiza.IO guest,
+  then Judge0 CE, then Wandbox; code is sent there). No local shell.
+- Video/music/image editing: Pollinations gen routes need the key
+  plus pollen credit (video/music paid-only, edit costs pollen);
+  at 0 pollen they honestly refuse.
 - Connectors: per-user Google/Microsoft OAuth flow (email, calendar,
   contacts, read-only scopes). Needs owner OAuth client id/secret and
   `CONNECTOR_ENCRYPTION_KEY`; tokens stored encrypted, each person
