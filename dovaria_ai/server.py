@@ -24,7 +24,7 @@ from .documents import get_artifact
 
 AGENT = DovariaAI()
 PLATFORM = AGENT.platform
-BUILD = "all9"
+BUILD = "all10"
 MAX_BODY = 6_000_000
 _RATE: dict[str, list[float]] = {}
 _RATE_LOCK = threading.Lock()
@@ -52,7 +52,7 @@ PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 :root{--ink:#0d1117;--panel:rgba(19,26,34,.82);--panel2:rgba(28,38,50,.72);--line:rgba(143,163,179,.22);--text:#e8eef4;--muted:#9db0c0;--ember:#e2703a;--mint:#7fd1ae}
 *{box-sizing:border-box}html,body{height:100%}
 body{font-family:system-ui,-apple-system,sans-serif;margin:0;color:var(--text);display:flex;height:100dvh;overflow:hidden;background:var(--ink)}
-body:before{content:"";position:fixed;inset:0;background:url(/tower.webp) center 28%/cover no-repeat;opacity:.34;filter:saturate(.85)}
+body:before{content:"";position:fixed;inset:0;background:url(/tower.webp?v=all10) center 28%/cover no-repeat;opacity:.34;filter:saturate(.85)}
 body:after{content:"";position:fixed;inset:0;background:linear-gradient(100deg,rgba(13,17,23,.96) 0%,rgba(13,17,23,.88) 42%,rgba(13,17,23,.55) 78%,rgba(13,17,23,.82)),linear-gradient(to top,var(--ink),transparent 45%)}
 .serif{font-family:Georgia,"Iowan Old Style",serif}
 #welcome{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;text-align:center;transition:opacity .45s;background:var(--ink)}
@@ -125,7 +125,7 @@ form.inline{display:flex;gap:8px}form.inline input{flex:1;margin:0}form.inline .
  .wrap{padding:16px 14px 12px}.msg{max-width:92%}
 }
 </style></head><body>
-<div id="welcome"><img src="/tower.webp" alt="A dark tower at night">
+<div id="welcome"><img src="/tower.webp?v=all10" alt="A glowing ember before a dark tower">
 <div class="veil"></div><div class="inner"><div class="kicker">Dovaria AI</div>
 <h1 class="serif">Awake in the tower.</h1>
 <p>Talk in fragments. It expands them, remembers per person, and keeps open loops until proof closes them.</p>
