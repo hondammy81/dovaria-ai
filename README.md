@@ -10,9 +10,17 @@ alone: no platform banner, no third-party branding.
 
 - Brain: charter system prompt, draft, critic check, one rewrite if the
   critic finds material problems. Self-check notes never reach the user.
-- Route: `openrouter/free` only, under a zero-pay allowlist. Paid model
-  names are refused before any call. Optional Gemini free Flash-Lite if
-  `GEMINI_API_KEY` is set.
+- Route: OpenRouter free models only, under a zero-pay allowlist, and
+  conserved: one OpenRouter attempt per ordinary request (max two for
+  high-stakes prompts), because free variants cap at 20/min and 50/day
+  without credits and failed attempts count. A 429 stops OpenRouter
+  for that request. Optional Gemini free Flash-Lite if
+  `GEMINI_API_KEY` is set, optional Groq free tier if `GROQ_API_KEY`
+  is set, then Pollinations Classic (`openai-fast`, keyless, about
+  1 request per 30 seconds per IP) as last fallback.
+- Privacy: prompts normally go to OpenRouter only. On fallback they go
+  to Groq (only if its key is configured) or to Pollinations. Nothing
+  is sent to Pollinations when OpenRouter answers.
 - Key: read from the environment only (`OPENROUTER_API_KEY`). No secret
   is in this repo. With no key, the agent says so plainly (offline mode)
   and still handles remember, remind, and what's-open locally.
