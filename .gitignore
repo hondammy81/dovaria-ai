@@ -1,5 +1,5 @@
 __pycache__/
 *.pyc
-.env
-data/
+.pytest_cache/
 *.db
+output/
