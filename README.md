@@ -6,7 +6,7 @@ spoken replies, per-person memory, tasks and reminders underneath,
 and hard gates on send, submit, pay, account, and deploy. Free routes
 only. It stands alone: no platform banner, no third-party branding.
 
-## Tools (build all5, Dec 23, 2026)
+## Tools (build all6, Dec 23, 2026)
 
 Structured tool routing runs before the model:
 
@@ -61,11 +61,19 @@ Structured tool routing runs before the model:
 - Accounts: email/password (PBKDF2 hashed), session cookie, guest
   memory/tasks/rooms merge into the account on sign-in.
 - Durable storage: set `DATABASE_URL` to a free Postgres and memory,
-  tasks, accounts, rooms, vault, jobs move there (psycopg). Without
-  it, SQLite on the ephemeral free disk; the app says so.
-- Push: Web Push with `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`/
-  `VAPID_SUBJECT`; service worker at /sw.js; enable in Account panel.
-  Without VAPID keys, reminders land in in-app notifications only.
+  tasks, accounts, rooms, vault, jobs move there (psycopg). Neon
+  pooled URLs work as pasted: channel_binding/options params that
+  libpq/PgBouncer reject are stripped on retry, sslmode=require is
+  ensured, prepared statements are off for PgBouncer, and a failed
+  connect reports a sanitized `storage_error` in `/api/me` instead
+  of silently falling back. Without `DATABASE_URL`, SQLite on the
+  ephemeral free disk; the app says so.
+- Push: Web Push, service worker at /sw.js, enable in Account panel.
+  `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` env vars win when set;
+  otherwise the server generates a keypair once and persists it in
+  its database, so push configures itself. Same for
+  `CONNECTOR_ENCRYPTION_KEY`. Generated secrets are never exposed
+  through any API; `/api/me` reports only their source (env/database).
 - Background: in-process scheduler (30s tick) runs reminder,
   scheduled-check, and consolidation jobs while the process is awake.
   Free host sleep pauses it; that limit is stated in chat.

@@ -12,7 +12,7 @@ import os
 from typing import Protocol, runtime_checkable
 
 
-def capability_report() -> dict:
+def capability_report(platform_status: dict | None = None) -> dict:
     groq = bool(os.environ.get("GROQ_API_KEY"))
     tavily = bool(os.environ.get("TAVILY_API_KEY", "").strip())
     exa = bool(os.environ.get("EXA_API_KEY", "").strip())
@@ -43,7 +43,8 @@ def capability_report() -> dict:
         {"name": "Calculator and data tools", "detail": "Safe arithmetic, "
          "statistics, word count, JSON check"},
         {"name": "Tasks, goals, reminders", "detail": "Stored per person; "
-         "shown in app; Web Push when VAPID keys are set"},
+         "shown in app; Web Push once notifications are enabled "
+         "in Account"},
         {"name": "Memory controls", "detail": "View, export, and delete "
          "your own memory"},
         {"name": "Streaming replies", "detail": "Reply delivered in chunks "
@@ -52,8 +53,13 @@ def capability_report() -> dict:
     live.append({"name": "Vision", "detail": "Uploaded images described "
                  "by Groq, then OpenRouter free, then Pollinations "
                  "keyless; the image goes to the provider that answers"})
-    durable = bool(os.environ.get("DATABASE_URL"))
-    push = bool(os.environ.get("VAPID_PRIVATE_KEY"))
+    status = platform_status or {}
+    durable = bool(status.get("durable",
+                              os.environ.get("DATABASE_URL")))
+    storage_error = status.get("storage_error")
+    # Push self-configures: VAPID keys are generated and persisted in
+    # the database when the env vars are absent.
+    push = bool(status.get("push_configured", True))
     pollinations = bool(os.environ.get("POLLINATIONS_API_KEY"))
     live += [
         {"name": "Accounts and sign-in", "detail": "Email and password "
@@ -88,16 +94,22 @@ def capability_report() -> dict:
     ]
     needs_account = [
         {"name": "Durable storage", "detail":
-         "Postgres via DATABASE_URL is configured" if durable else
-         "Set DATABASE_URL (free Postgres) so memory, accounts, and "
-         "rooms survive restarts; until then disk is ephemeral"},
+         "Postgres connected; memory, accounts, and rooms survive "
+         "restarts" if durable else
+         ("DATABASE_URL is set but Postgres is unreachable ("
+          + str(storage_error) + "); running on ephemeral SQLite "
+          "until it connects" if storage_error else
+          "Set DATABASE_URL (free Postgres) so memory, accounts, and "
+          "rooms survive restarts; until then disk is ephemeral")},
         {"name": "Phone push reminders", "detail":
-         "VAPID keys configured; enable notifications in Account" if push else
-         "Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY on the server, "
-         "then enable notifications in Account"},
+         "VAPID keys configured on the server (generated and stored "
+         "in its database when not set in env); enable notifications "
+         "in Account" if push else
+         "VAPID keys could not be configured on the server yet"},
         {"name": "Email, calendar, contacts", "detail": "Per-user OAuth "
-         "connect flow is built (Google/Microsoft); needs the owner's "
-         "OAuth client id/secret and CONNECTOR_ENCRYPTION_KEY on the "
+         "connect flow is built (Google/Microsoft) and the connector "
+         "encryption key self-configures in the server database; "
+         "still needs the owner's OAuth client id/secret on the "
          "server, then each person connects only their own account"},
         {"name": "Video, music, image editing", "detail":
          "Pollinations key configured" if pollinations else

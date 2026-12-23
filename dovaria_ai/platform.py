@@ -1,4 +1,4 @@
-"""Platform layer for Dovaria AI (build all5): accounts, durable
+"""Platform layer for Dovaria AI (build all6): accounts, durable
 storage adapter, push subscriptions, background jobs, feed/ideas/
 tracking, group rooms, per-user vault, approvals, connector OAuth
 scaffolding, notifications, memory consolidation records.
@@ -10,7 +10,22 @@ host disk is ephemeral and the app says so plainly.
 
 Hard lines: free only, no card, no Grok/xAI, nobody's private access
 duplicated. Connector tokens belong to the person who connected them
-and are stored only encrypted with a server key the owner sets.
+and are stored only encrypted with a server key. That key and the
+VAPID push keypair come from the environment when set; otherwise the
+server generates them once and persists them in its own database
+(server_secrets table, never exposed through any API), so push and
+connector encryption configure themselves on a durable deploy.
+
+all6 storage fix: Neon pooled URLs carry channel_binding=require and
+sometimes options=endpoint=..., which some libpq/psycopg builds and
+PgBouncer reject; the old code swallowed the exception and silently
+fell back to ephemeral SQLite. Connect now tries sanitized URL
+variants (channel_binding/options stripped, sslmode=require ensured
+for remote hosts, known-safe params only), with connect_timeout,
+prepare_threshold=None (PgBouncer transaction pooling), a retry for
+Neon compute wake-up, and a sanitized storage_error in status()
+when Postgres still cannot be reached. No URL or secret is ever
+included in that error.
 """
 from __future__ import annotations
 
@@ -22,6 +37,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 import urllib.parse
@@ -32,30 +48,177 @@ DEFAULT_DB = Path(__file__).resolve().parents[2] / "output" / "dovaria-platform.
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+def _sanitize_db_error(exc: BaseException, url: str = "") -> str:
+    """Error text safe to expose: no URL, user, password, or host."""
+    msg = str(exc)
+    secrets_to_scrub = [url]
+    try:
+        parts = urllib.parse.urlparse(url)
+        for piece in (parts.password, parts.username, parts.hostname):
+            if piece:
+                secrets_to_scrub.append(urllib.parse.unquote(piece))
+                secrets_to_scrub.append(piece)
+    except Exception:
+        pass
+    for piece in secrets_to_scrub:
+        if piece:
+            msg = msg.replace(piece, "<redacted>")
+    msg = re.sub(r"postgres(?:ql)?://\S+", "<redacted>", msg)
+    msg = re.sub(r"(password|passwd|pwd)\s*=\s*\S+", r"\1=<redacted>",
+                 msg, flags=re.I)
+    msg = " ".join(msg.split())[:280]
+    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
+
+
+def _rebuild_url(parts, params: list[tuple[str, str]]) -> str:
+    netloc = ""
+    if parts.username:
+        netloc += urllib.parse.quote(
+            urllib.parse.unquote(parts.username), safe="")
+        if parts.password:
+            netloc += ":" + urllib.parse.quote(
+                urllib.parse.unquote(parts.password), safe="")
+        netloc += "@"
+    host = parts.hostname or ""
+    netloc += f"[{host}]" if ":" in host else host
+    if parts.port:
+        netloc += f":{parts.port}"
+    return urllib.parse.urlunsplit(
+        (parts.scheme or "postgresql", netloc, parts.path,
+         urllib.parse.urlencode(params), ""))
+
+
+def _db_url_variants(url: str) -> list[str]:
+    """Connection-string variants, most faithful first.
+
+    Neon pooled strings add channel_binding=require (rejected by
+    older libpq with 'invalid connection option', and by some pooled
+    auth paths) and sometimes options=endpoint=... (rejected by
+    PgBouncer as an unsupported startup parameter). Stripping those
+    keeps TLS + SCRAM auth; sslmode=require is ensured for remote
+    hosts so a stripped string never downgrades to plaintext.
+    """
+    cleaned = url.strip().strip("\"'").strip()
+    variants: list[str] = []
+
+    def add(candidate: str):
+        if candidate and candidate not in variants:
+            variants.append(candidate)
+
+    add(cleaned)
+    try:
+        parts = urllib.parse.urlparse(cleaned)
+        if not parts.hostname:
+            return variants
+        params = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        remote = parts.hostname not in ("localhost", "127.0.0.1", "::1")
+
+        def with_sslmode(pairs):
+            pairs = list(pairs)
+            if remote and not any(k == "sslmode" for k, _ in pairs):
+                pairs.append(("sslmode", "require"))
+            return pairs
+
+        stripped = [(k, v) for k, v in params
+                    if k not in ("channel_binding", "options")]
+        add(_rebuild_url(parts, stripped))
+        add(_rebuild_url(parts, with_sslmode(stripped)))
+        safe_keys = {"sslmode", "sslrootcert", "connect_timeout",
+                     "application_name"}
+        safe = [(k, v) for k, v in stripped if k in safe_keys]
+        add(_rebuild_url(parts, with_sslmode(safe)))
+    except Exception:
+        pass
+    return variants
+
+
+# Process-wide connect cache: platform/memory/tasks each build a
+# Database, and a dead Postgres must not multiply startup timeouts.
+_PG_CACHE: dict = {}
+
+
 class Database:
     """Tiny DB adapter: sqlite3 locally, Postgres when DATABASE_URL set.
 
     SQL is written with ? placeholders and translated for Postgres.
-    DDL branches on self.kind. Rows come back as tuples.
+    DDL branches on self.kind. Rows come back as tuples. A failed
+    Postgres connect falls back to SQLite but records a sanitized
+    storage_error instead of failing silently.
     """
 
-    def __init__(self, db_path: Path | str | None = None):
+    def __init__(self, db_path: Path | str | None = None,
+                 url: str | None = None):
         self.lock = threading.RLock()
-        url = os.environ.get("DATABASE_URL", "").strip()
+        explicit_url = url is not None
+        if url is None:
+            url = os.environ.get("DATABASE_URL", "")
+        url = (url or "").strip()
         self.kind = "sqlite"
         self.conn = None
-        if url and db_path is None:
-            try:
-                import psycopg  # type: ignore
-                self.conn = psycopg.connect(url, autocommit=True)
-                self.kind = "postgres"
-            except Exception:
-                self.conn = None
+        self.storage_error: str | None = None
+        self.storage_variant: int | None = None
+        if url and (db_path is None or explicit_url):
+            self._connect_postgres(url)
         if self.conn is None:
             path = Path(db_path) if db_path else DEFAULT_DB
             path.parent.mkdir(parents=True, exist_ok=True)
             self.conn = sqlite3.connect(path, check_same_thread=False)
             self.kind = "sqlite"
+
+    def _connect_postgres(self, url: str):
+        try:
+            import psycopg  # type: ignore
+        except Exception as exc:
+            self.storage_error = _sanitize_db_error(exc, url)
+            print(f"dovaria storage: psycopg unavailable, using SQLite "
+                  f"({self.storage_error})", file=sys.stderr)
+            return
+        try:
+            timeout = int(os.environ.get("DATABASE_CONNECT_TIMEOUT", "10"))
+        except ValueError:
+            timeout = 10
+        timeout = max(1, min(timeout, 30))
+        url_hash = hashlib.sha256(url.encode()).hexdigest()
+        cached = _PG_CACHE.get(url_hash, {})
+        if cached.get("error") and time.time() - cached.get("at", 0) < 60:
+            self.storage_error = cached["error"]
+            return
+        variants = _db_url_variants(url)
+        order = list(range(len(variants)))
+        if cached.get("variant") in order:  # known-good variant first
+            order.remove(cached["variant"])
+            order.insert(0, cached["variant"])
+        last_error: Exception | None = None
+        for position, index in enumerate(order):
+            variant = variants[index]
+            # Retry the first variants once: a suspended Neon compute
+            # can refuse or time out the first connect while waking.
+            for attempt in range(2 if position < 2 else 1):
+                try:
+                    conn = psycopg.connect(
+                        variant, autocommit=True,
+                        connect_timeout=timeout,
+                        prepare_threshold=None,
+                        keepalives=1, keepalives_idle=30,
+                        keepalives_interval=10, keepalives_count=3,
+                        application_name="dovaria-ai")
+                    conn.execute("SELECT 1")
+                    self.conn = conn
+                    self.kind = "postgres"
+                    self.storage_variant = index
+                    self.storage_error = None
+                    _PG_CACHE[url_hash] = {"variant": index}
+                    return
+                except Exception as exc:
+                    last_error = exc
+                    if attempt == 0 and position < 2:
+                        time.sleep(0.5)
+        if last_error is not None:
+            self.storage_error = _sanitize_db_error(last_error, url)
+            _PG_CACHE[url_hash] = {"error": self.storage_error,
+                                   "at": time.time()}
+            print(f"dovaria storage: Postgres unreachable, using SQLite "
+                  f"({self.storage_error})", file=sys.stderr)
 
     @property
     def durable(self) -> bool:
@@ -182,10 +345,110 @@ def _server_decrypt(encoded: str) -> str:
         os.environ.get("CONNECTOR_ENCRYPTION_KEY", ""), encoded)
 
 
+# --- VAPID keypair: pure-python P-256 so push can self-configure ---
+_P256_P = (2 ** 256 - 2 ** 224 + 2 ** 192 + 2 ** 96 - 1)
+_P256_A = _P256_P - 3
+_P256_B = int("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b", 16)
+_P256_G = (int("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", 16),
+           int("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5", 16))
+_P256_N = int("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
+
+
+def _ec_add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    x1, y1 = p1
+    x2, y2 = p2
+    if x1 == x2 and (y1 + y2) % _P256_P == 0:
+        return None
+    if p1 == p2:
+        slope = (3 * x1 * x1 + _P256_A) * pow(2 * y1, -1, _P256_P)
+    else:
+        slope = (y2 - y1) * pow(x2 - x1, -1, _P256_P)
+    slope %= _P256_P
+    x3 = (slope * slope - x1 - x2) % _P256_P
+    return x3, (slope * (x1 - x3) - y1) % _P256_P
+
+
+def _ec_mul(scalar: int, point=_P256_G):
+    result = None
+    addend = point
+    while scalar:
+        if scalar & 1:
+            result = _ec_add(result, addend)
+        addend = _ec_add(addend, addend)
+        scalar >>= 1
+    return result
+
+
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _der_tlv(tag: int, body: bytes) -> bytes:
+    if len(body) < 128:
+        return bytes([tag, len(body)]) + body
+    length = len(body).to_bytes(2, "big").lstrip(b"\x00")
+    return bytes([tag, 0x80 | len(length)]) + length + body
+
+
+def _vapid_public_from_scalar(scalar: int) -> str:
+    x, y = _ec_mul(scalar)
+    return _b64url(b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big"))
+
+
+def _generate_vapid_keypair() -> tuple[str, str]:
+    """(private, public): private is base64 SEC1 DER (the format
+    pywebpush/py-vapid document), public is base64url uncompressed
+    point for PushManager.subscribe."""
+    scalar = secrets.randbelow(_P256_N - 1) + 1
+    x, y = _ec_mul(scalar)
+    point = b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big")
+    oid_prime256v1 = bytes.fromhex("06082a8648ce3d030107")
+    der = _der_tlv(0x30,
+                   _der_tlv(0x02, b"\x01")
+                   + _der_tlv(0x04, scalar.to_bytes(32, "big"))
+                   + _der_tlv(0xA0, oid_prime256v1)
+                   + _der_tlv(0xA1, _der_tlv(0x03, b"\x00" + point)))
+    return base64.b64encode(der).decode(), _b64url(point)
+
+
+def _derive_vapid_public(private: str) -> str:
+    """Best-effort public key from a raw-scalar or DER private key."""
+    try:
+        raw = base64.urlsafe_b64decode(
+            private.strip() + "=" * (-len(private.strip()) % 4))
+    except Exception:
+        return ""
+    scalar = None
+    if len(raw) == 32:
+        scalar = int.from_bytes(raw, "big")
+    elif raw[:1] == b"\x30":  # SEC1 DER: SEQ, INT 1, OCTET scalar...
+        try:
+            pos = 2 if raw[1] < 128 else 2 + (raw[1] & 0x7F)
+            pos += 2 + raw[pos + 1]          # skip INTEGER
+            assert raw[pos] == 0x04
+            length = raw[pos + 1]
+            scalar = int.from_bytes(raw[pos + 2:pos + 2 + length], "big")
+        except Exception:
+            return ""
+    if not scalar or not (1 <= scalar < _P256_N):
+        return ""
+    return _vapid_public_from_scalar(scalar)
+
+
 class Platform:
     def __init__(self, db: Database | None = None):
         self.db = db or Database()
+        self.vapid_private = ""
+        self.vapid_public = ""
+        self.vapid_key_source = ""
+        self.connector_key = ""
+        self.connector_key_source = ""
         self._migrate()
+        self._ensure_server_secrets()
 
     def _migrate(self):
         pk = self.db.pk()
@@ -244,12 +507,95 @@ class Platform:
                 id {pk}, person_id TEXT NOT NULL, title TEXT NOT NULL,
                 body TEXT NOT NULL DEFAULT '', seen INTEGER NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL)""",
+            """CREATE TABLE IF NOT EXISTS server_secrets (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL,
+                created_at REAL NOT NULL)""",
             f"""CREATE TABLE IF NOT EXISTS consolidations (
                 id {pk}, person_id TEXT NOT NULL, summary TEXT NOT NULL,
                 created_at REAL NOT NULL)""",
         ]
         for stmt in stmts:
             self.db.execute(stmt)
+
+
+    # -- self-configured server secrets --------------------------------
+    def _secret_get(self, key: str) -> str:
+        row = self.db.query_one(
+            "SELECT value FROM server_secrets WHERE key=?", (key,))
+        return row[0] if row else ""
+
+    def _secret_put_if_absent(self, key: str, value: str) -> str:
+        """Insert once; return the stored value (ours or a racer's)."""
+        existing = self._secret_get(key)
+        if existing:
+            return existing
+        try:
+            self.db.execute(
+                "INSERT INTO server_secrets (key,value,created_at) "
+                "VALUES (?,?,?)", (key, value, time.time()))
+            return value
+        except Exception:
+            return self._secret_get(key) or value
+
+    def _ensure_server_secrets(self):
+        """VAPID + connector keys: env wins, else generate once and
+        persist in the database so a durable deploy configures
+        itself. Values are never returned by any API."""
+        try:
+            env_private = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+            env_public = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+            if env_private:
+                self.vapid_private = env_private
+                self.vapid_public = env_public or _derive_vapid_public(
+                    env_private)
+                self.vapid_key_source = "env"
+            else:
+                stored_private = self._secret_get("vapid_private_key")
+                if not stored_private:
+                    candidate_private, candidate_public = \
+                        _generate_vapid_keypair()
+                    stored_private = self._secret_put_if_absent(
+                        "vapid_private_key", candidate_private)
+                    public = (candidate_public
+                              if stored_private == candidate_private
+                              else _derive_vapid_public(stored_private))
+                else:
+                    public = _derive_vapid_public(stored_private)
+                stored_public = self._secret_get("vapid_public_key")
+                if not stored_public and public:
+                    stored_public = self._secret_put_if_absent(
+                        "vapid_public_key", public)
+                self.vapid_private = stored_private
+                self.vapid_public = env_public or stored_public or public
+                self.vapid_key_source = "database"
+            env_connector = os.environ.get(
+                "CONNECTOR_ENCRYPTION_KEY", "").strip()
+            if env_connector:
+                self.connector_key = env_connector
+                self.connector_key_source = "env"
+            else:
+                stored = self._secret_get("connector_encryption_key")
+                if not stored:
+                    stored = self._secret_put_if_absent(
+                        "connector_encryption_key",
+                        secrets.token_urlsafe(32))
+                self.connector_key = stored
+                self.connector_key_source = "database"
+        except Exception as exc:
+            # Never block startup on secret bootstrap; status() then
+            # honestly reports push/encryption unconfigured.
+            print(f"dovaria secrets bootstrap failed: "
+                  f"{type(exc).__name__}", file=sys.stderr)
+
+    def _server_encrypt(self, plaintext: str) -> str:
+        if not self.connector_key:
+            raise ValueError(
+                "Connector encryption key is not configured yet, so "
+                "connector tokens cannot be stored safely.")
+        return encrypt_with_passphrase(self.connector_key, plaintext)
+
+    def _server_decrypt(self, encoded: str) -> str:
+        return decrypt_with_passphrase(self.connector_key, encoded)
 
     # -- accounts ------------------------------------------------------
     def register(self, email: str, password: str, name: str = "") -> dict:
@@ -353,11 +699,11 @@ class Platform:
 
     def send_push(self, person_id: str, title: str, body: str) -> dict:
         """Real Web Push when VAPID keys + pywebpush are present."""
-        private = os.environ.get("VAPID_PRIVATE_KEY", "")
+        private = self.vapid_private
         subject = os.environ.get("VAPID_SUBJECT", "mailto:admin@example.com")
         subs = self.push_subs(person_id)
         if not private:
-            return {"sent": 0, "reason": "VAPID_PRIVATE_KEY not set on server"}
+            return {"sent": 0, "reason": "VAPID keys not configured on server"}
         if not subs:
             return {"sent": 0, "reason": "no push subscription for this person"}
         try:
@@ -680,7 +1026,7 @@ class Platform:
             tokens = json.loads(resp.read().decode())
         if "access_token" not in tokens:
             raise ValueError("Provider did not return an access token.")
-        cipher = _server_encrypt(json.dumps(tokens))
+        cipher = self._server_encrypt(json.dumps(tokens))
         cid = self.db.insert(
             "INSERT INTO connectors (person_id,provider,account,token_cipher,"
             "scopes,created_at) VALUES (?,?,?,?,?,?)",
@@ -710,8 +1056,12 @@ class Platform:
         return {
             "storage": self.db.kind,
             "durable": self.db.durable,
-            "push_configured": bool(os.environ.get("VAPID_PRIVATE_KEY")),
-            "vapid_public_key": os.environ.get("VAPID_PUBLIC_KEY", ""),
-            "connector_encryption": bool(
-                os.environ.get("CONNECTOR_ENCRYPTION_KEY")),
+            "storage_error": self.db.storage_error,
+            "storage_variant": self.db.storage_variant,
+            "push_configured": bool(self.vapid_private
+                                     and self.vapid_public),
+            "vapid_public_key": self.vapid_public,
+            "vapid_key_source": self.vapid_key_source,
+            "connector_encryption": bool(self.connector_key),
+            "connector_key_source": self.connector_key_source,
         }
