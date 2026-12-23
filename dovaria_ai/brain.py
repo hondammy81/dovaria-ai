@@ -119,6 +119,44 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 POLLINATIONS_URL = "https://text.pollinations.ai/openai"
 POLLINATIONS_MODEL = "openai-fast"
+# Keyless fallbacks verified live Dec 22, 2026 (parent search + live
+# checks): Pollinations returns 402 from Render's shared IP and the
+# OpenRouter daily free cap burns, so two keyless routes sit before it.
+# Kilo AI Gateway: free models up to 100 req/hour/IP, OpenAI chat
+# format at /api/gateway/chat/completions, send NO key (a key is
+# refused). Model ids verified on https://api.kilo.ai/api/gateway/models
+# (15 isFree, $0 pricing); solar/flint/beam each answered "ok" keyless
+# in 1-2s. NOTE Kilo free models may train on prompts (mayTrainOnYour
+# Prompts=true on the models list) - disclosed in README privacy.
+KILO_URL = "https://api.kilo.ai/api/gateway/chat/completions"
+KILO_MODELS = (
+    "upstage/solar-mini-4-5-free",
+    "recursive/flint-v1.1:free",
+    "reflection/beam-contributor",
+)
+# OVHcloud AI Endpoints anonymous: no Authorization header, about
+# 2 RPM/IP/model, so rotate the starting model per request. Ids
+# verified on the live /v1/models list Dec 22, 2026; Qwen answered
+# (reasoning model, needs the full token budget), others 429'd
+# anonymously from a shared IP, hence rotation + fall-through.
+OVH_URL = ("https://oai.endpoints.kepler.ai.cloud.ovh.net"
+           "/v1/chat/completions")
+OVH_MODELS = (
+    "Qwen3.8-27B",
+    "Meta-Llama-3_3-70B-Instruct",
+    "Mistral-Small-3.2-24B-Instruct-2506",
+    "gpt-oss-20b",
+    "gemma-4-26b-a4b",
+)
+import itertools as _itertools
+_kilo_cycle = _itertools.count()
+_ovh_cycle = _itertools.count()
+_cycle_lock = threading.Lock()
+
+
+def _next_model(models, cycle):
+    with _cycle_lock:
+        return models[next(cycle) % len(models)]
 
 # Speed budget (Dec 22, 2026: /talk returned nothing in 90s. "Introduce
 # yourself... name your first job" matched the old broad critic triggers
@@ -176,10 +214,11 @@ def _ordered_models(now: float | None = None) -> list[str]:
     return sorted(live, key=lambda m: (-_last_success.get(m, 0), base[m]))
 OPENROUTER_RETRY_MODEL = OPENROUTER_MODELS[1]
 ATTEMPT_TIMEOUT_S = 9
-MAX_ATTEMPTS_ORDINARY = 4
-MAX_ATTEMPTS_STAKES = 4
+MAX_ATTEMPTS_ORDINARY = 5
+MAX_ATTEMPTS_STAKES = 5
 MAX_OPENROUTER_ORDINARY = 1
-MAX_OPENROUTER_STAKES = 2
+MAX_OPENROUTER_STAKES = 1
+FALLBACK_TIMEOUT_S = 12
 MIN_REMAINING_S = 3
 SHORT_SYSTEM_BRAIN = (
     "You are Dovaria AI, a sharp, loyal live agent with your own memory "
@@ -504,6 +543,9 @@ def _call(model: str, system: str, prompt: str, temperature: float,
     for or_model in _ordered_models():
         if budget.or_used >= budget.or_cap:
             break
+        if not os.environ.get("OPENROUTER_API_KEY"):
+            log.info("route=openrouter status=skipped-no-key")
+            break
         att = budget.claim(or_model, cap=12)
         if att is None:
             break
@@ -521,6 +563,9 @@ def _call(model: str, system: str, prompt: str, temperature: float,
                      budget.or_used, budget.or_cap)
             return answer, "openrouter"
         except (EmptyReplyError, TransientRouteError) as exc:
+            log.warning("route=openrouter model=%s status=%s http=%s",
+                        or_model, type(exc).__name__,
+                        getattr(exc, "status", None))
             errors.append(f"{or_model}: {type(exc).__name__}")
             if getattr(exc, "status", None) == 429:
                 _cooldown_until[or_model] = time.monotonic() + RATE_LIMIT_COOLDOWN_S
@@ -532,27 +577,54 @@ def _call(model: str, system: str, prompt: str, temperature: float,
         except Exception as exc:
             errors.append(f"{or_model}: {type(exc).__name__}")
             break
-    # Fallback 1: Groq free tier, only if a key is configured later.
+    # Fallback order (keyless40): Groq if keyed -> Kilo keyless ->
+    # OVH anonymous (rotated model) -> Pollinations last. Each claims
+    # from the shared budget (total attempts <=5, deadline 40s) and is
+    # capped at 12s. Status per route is logged.
+    def _fallback(url, model, route, key=None):
+        att = budget.claim(route + ":" + model, cap=FALLBACK_TIMEOUT_S)
+        if att is None:
+            log.warning("route=%s model=%s status=budget-stop", route, model)
+            return None
+        started = time.monotonic()
+        try:
+            answer = _compat_call(url, model, system, prompt, temperature,
+                                  att, max_tokens, key=key, label=route)
+            log.info("route=%s model=%s status=ok took=%.1f",
+                     route, model, time.monotonic() - started)
+            return answer, route
+        except Exception as exc:
+            log.warning("route=%s model=%s status=%s http=%s took=%.1f",
+                        route, model, type(exc).__name__,
+                        getattr(exc, "status", None),
+                        time.monotonic() - started)
+            errors.append(f"{route}: {type(exc).__name__}")
+            return None
+
     groq_key = os.environ.get("GROQ_API_KEY")
     if groq_key:
-        att = budget.claim("groq:" + GROQ_MODEL, cap=12)
-        if att is not None:
-            try:
-                return _compat_call(GROQ_URL, GROQ_MODEL, system, prompt,
-                                    temperature, att, max_tokens,
-                                    key=groq_key, label="groq"), "groq"
-            except Exception as exc:
-                errors.append(f"groq: {type(exc).__name__}")
-    # Fallback 2: Pollinations Classic, keyless, fallback only
-    # (about 1 request/30s per IP; prompts go there only here).
-    att = budget.claim("pollinations:" + POLLINATIONS_MODEL, cap=20)
-    if att is not None:
-        try:
-            return _compat_call(POLLINATIONS_URL, POLLINATIONS_MODEL,
-                                system, prompt, temperature, att,
-                                max_tokens, label="pollinations"), "pollinations"
-        except Exception as exc:
-            errors.append(f"pollinations: {type(exc).__name__}")
+        hit = _fallback(GROQ_URL, GROQ_MODEL, "groq", key=groq_key)
+        if hit:
+            return hit
+    # Kilo: NO key header ever. One attempt; a second Kilo model only
+    # when Groq is unkeyed, keeping total attempts <=5 with room for
+    # OVH + Pollinations after it.
+    hit = _fallback(KILO_URL, _next_model(KILO_MODELS, _kilo_cycle), "kilo")
+    if hit:
+        return hit
+    if not groq_key and budget.used <= budget.max_attempts - 3:
+        hit = _fallback(KILO_URL, _next_model(KILO_MODELS, _kilo_cycle),
+                        "kilo")
+        if hit:
+            return hit
+    hit = _fallback(OVH_URL, _next_model(OVH_MODELS, _ovh_cycle), "ovh")
+    if hit:
+        return hit
+    # Pollinations Classic last: 402 from Render's shared IP observed,
+    # kept only as a final keyless chance inside the deadline.
+    hit = _fallback(POLLINATIONS_URL, POLLINATIONS_MODEL, "pollinations")
+    if hit:
+        return hit
     raise RuntimeError("No free route answered. " + "; ".join(errors or ["no key connected"]))
 
 
