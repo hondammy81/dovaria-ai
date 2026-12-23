@@ -108,6 +108,17 @@ FREE_MODELS = {
 DEFAULT_MODEL = os.environ.get("DOVARIA_MODEL", "gemini-3.5-flash-lite")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Fallback routes (Dec 22, 2026): OpenRouter free variants cap at
+# 20/min and 50/day without credits and FAILED attempts count, so
+# rotation burned the whole day. Conserve: one OpenRouter attempt per
+# ordinary request, max two for stakes, and a 429 (account-level cap)
+# stops OpenRouter immediately. Then optional Groq free tier if
+# GROQ_API_KEY is set, then Pollinations Classic (keyless, model
+# openai-fast, about 1 request/30s per IP, fallback only).
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+POLLINATIONS_URL = "https://text.pollinations.ai/openai"
+POLLINATIONS_MODEL = "openai-fast"
 
 # Speed budget (Dec 22, 2026: /talk returned nothing in 90s. "Introduce
 # yourself... name your first job" matched the old broad critic triggers
@@ -166,7 +177,9 @@ def _ordered_models(now: float | None = None) -> list[str]:
 OPENROUTER_RETRY_MODEL = OPENROUTER_MODELS[1]
 ATTEMPT_TIMEOUT_S = 9
 MAX_ATTEMPTS_ORDINARY = 4
-MAX_ATTEMPTS_STAKES = 5
+MAX_ATTEMPTS_STAKES = 4
+MAX_OPENROUTER_ORDINARY = 1
+MAX_OPENROUTER_STAKES = 2
 MIN_REMAINING_S = 3
 SHORT_SYSTEM_BRAIN = (
     "You are Dovaria AI, a sharp, loyal live agent with your own memory "
@@ -260,18 +273,20 @@ class _Budget:
     cooldown45 still hung past 60s because urllib timeout is socket
     inactivity (trickling data resets it), the 400 retry doubled an
     attempt, and critic/revise each restarted a 9-model rotation."""
-    def __init__(self, deadline_s=ANSWER_DEADLINE_S, max_attempts=MAX_ATTEMPTS_ORDINARY):
+    def __init__(self, deadline_s=ANSWER_DEADLINE_S, max_attempts=MAX_ATTEMPTS_ORDINARY, or_cap=MAX_OPENROUTER_ORDINARY):
         self.started = time.monotonic()
         self.deadline = self.started + deadline_s
         self.deadline_s = deadline_s
         self.max_attempts = max_attempts
         self.used = 0
+        self.or_cap = or_cap
+        self.or_used = 0
         self.min_remaining = MIN_REMAINING_S if deadline_s >= 10 else 0.2
     def remaining(self):
         return self.deadline - time.monotonic()
     def elapsed(self):
         return time.monotonic() - self.started
-    def claim(self, label):
+    def claim(self, label, cap=None):
         """Reserve one HTTP attempt; return its timeout or None."""
         rem = self.remaining()
         if self.used >= self.max_attempts or rem < self.min_remaining:
@@ -279,7 +294,7 @@ class _Budget:
                         label, self.used, self.max_attempts, self.elapsed(), rem)
             return None
         self.used += 1
-        timeout = min(ATTEMPT_TIMEOUT_S, rem - 1) if self.deadline_s >= 10 else max(0.05, rem - 0.1)
+        timeout = min(cap or ATTEMPT_TIMEOUT_S, rem - 1) if self.deadline_s >= 10 else max(0.05, rem - 0.1)
         log.info("attempt %s/%s model=%s timeout=%.1f elapsed=%.1f remaining=%.1f",
                  self.used, self.max_attempts, label, timeout, self.elapsed(), rem)
         return timeout
@@ -364,13 +379,10 @@ def _openrouter_call(system: str, prompt: str, temperature: float,
         except urllib.error.HTTPError as exc:
             if exc.code != 400:
                 raise
+            # A retry would burn another counted free attempt; fall
+            # through to the next route instead (conserve quota).
             log.warning("openrouter model=%s reasoning_param_rejected_400", model)
-            if budget is not None:
-                retry_timeout = budget.claim(model + " (no-reasoning retry)")
-                if retry_timeout is None:
-                    raise TransientRouteError("no budget for reasoning retry")
-                timeout = retry_timeout
-            payload = _run_attempt(lambda: _post(False), timeout, model) if budget is not None else _post(False)
+            raise TransientRouteError("openrouter HTTP 400", status=400)
     except urllib.error.HTTPError as exc:
         # Detail goes to logs only; the user sees the honest offline line.
         log.warning("openrouter model=%s http_status=%s", model, exc.code)
@@ -410,6 +422,51 @@ def _openrouter_call(system: str, prompt: str, temperature: float,
     return content
 
 
+def _compat_call(url, model, system, prompt, temperature, timeout,
+                 max_tokens, key=None, label="compat"):
+    """OpenAI-compatible free fallback (Groq keyed, Pollinations
+    keyless). Parses choices[0].message.content, strips think blocks;
+    Pollinations may answer plain text, accepted as-is."""
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": prompt}],
+        "temperature": temperature, "max_tokens": max_tokens}).encode()
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=body, headers=headers)
+    try:
+        raw = _run_attempt(
+            lambda: urllib.request.urlopen(req, timeout=timeout).read(),
+            timeout, label)
+    except urllib.error.HTTPError as exc:
+        log.warning("%s http_status=%s", label, exc.code)
+        raise TransientRouteError(f"{label} HTTP {exc.code}",
+                                  status=exc.code) from exc
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        raise TransientRouteError(f"{label} network") from exc
+    text_raw = raw.decode("utf-8", "replace").strip()
+    try:
+        payload = json.loads(text_raw)
+    except ValueError:
+        content = _content_text(text_raw)
+        if content:
+            return content
+        raise EmptyReplyError(f"{label} empty")
+    if isinstance(payload, dict) and payload.get("error"):
+        err = payload["error"] if isinstance(payload["error"], dict) else {}
+        raise TransientRouteError(f"{label} error {err.get('code')}")
+    try:
+        content = _content_text(
+            payload["choices"][0]["message"].get("content"))
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise TransientRouteError(f"{label} unexpected payload") from exc
+    if not content:
+        raise EmptyReplyError(f"{label} empty")
+    return content
+
+
 def _call(model: str, system: str, prompt: str, temperature: float,
           transport=None, timeout: float = DRAFT_TIMEOUT_S,
           max_tokens: int = DRAFT_MAX_TOKENS,
@@ -442,11 +499,15 @@ def _call(model: str, system: str, prompt: str, temperature: float,
                                          att, max_tokens), att, model), "gemini"
             except Exception as exc:
                 errors.append(f"gemini: {type(exc).__name__}")
+    # OpenRouter: conserve the counted free quota. One attempt
+    # ordinary, max two stakes; 429 is account-level, stop at once.
     for or_model in _ordered_models():
-        att = budget.claim(or_model)
+        if budget.or_used >= budget.or_cap:
+            break
+        att = budget.claim(or_model, cap=12)
         if att is None:
             break
-        att = min(att, timeout) if timeout else att
+        budget.or_used += 1
         started = time.monotonic()
         try:
             answer = _openrouter_call(system, prompt, temperature, att,
@@ -454,25 +515,44 @@ def _call(model: str, system: str, prompt: str, temperature: float,
                                       budget=budget)
             _last_success[or_model] = time.monotonic()
             _cooldown_until.pop(or_model, None)
-            log.info("attempt ok model=%s phase=%s took=%.1f elapsed=%.1f remaining=%.1f used=%s/%s",
+            log.info("attempt ok model=%s phase=%s took=%.1f used=%s/%s or=%s/%s",
                      or_model, phase, time.monotonic()-started,
-                     budget.elapsed(), budget.remaining(),
-                     budget.used, budget.max_attempts)
+                     budget.used, budget.max_attempts,
+                     budget.or_used, budget.or_cap)
             return answer, "openrouter"
         except (EmptyReplyError, TransientRouteError) as exc:
             errors.append(f"{or_model}: {type(exc).__name__}")
             if getattr(exc, "status", None) == 429:
                 _cooldown_until[or_model] = time.monotonic() + RATE_LIMIT_COOLDOWN_S
-            elif isinstance(exc, EmptyReplyError):
+                log.warning("openrouter 429 account cap, no more OR attempts this request")
+                break
+            if isinstance(exc, EmptyReplyError):
                 _cooldown_until[or_model] = time.monotonic() + EMPTY_COOLDOWN_S
-            log.warning("attempt failed model=%s phase=%s err=%s took=%.1f elapsed=%.1f remaining=%.1f used=%s/%s",
-                        or_model, phase, type(exc).__name__,
-                        time.monotonic()-started, budget.elapsed(),
-                        budget.remaining(), budget.used, budget.max_attempts)
             continue
         except Exception as exc:
             errors.append(f"{or_model}: {type(exc).__name__}")
-            raise RuntimeError("No free route answered. " + "; ".join(errors)) from exc
+            break
+    # Fallback 1: Groq free tier, only if a key is configured later.
+    groq_key = os.environ.get("GROQ_API_KEY")
+    if groq_key:
+        att = budget.claim("groq:" + GROQ_MODEL, cap=12)
+        if att is not None:
+            try:
+                return _compat_call(GROQ_URL, GROQ_MODEL, system, prompt,
+                                    temperature, att, max_tokens,
+                                    key=groq_key, label="groq"), "groq"
+            except Exception as exc:
+                errors.append(f"groq: {type(exc).__name__}")
+    # Fallback 2: Pollinations Classic, keyless, fallback only
+    # (about 1 request/30s per IP; prompts go there only here).
+    att = budget.claim("pollinations:" + POLLINATIONS_MODEL, cap=20)
+    if att is not None:
+        try:
+            return _compat_call(POLLINATIONS_URL, POLLINATIONS_MODEL,
+                                system, prompt, temperature, att,
+                                max_tokens, label="pollinations"), "pollinations"
+        except Exception as exc:
+            errors.append(f"pollinations: {type(exc).__name__}")
     raise RuntimeError("No free route answered. " + "; ".join(errors or ["no key connected"]))
 
 
@@ -508,7 +588,9 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
 
     stakes = needs_critic(prompt)
     budget = _Budget(deadline_s,
-                     MAX_ATTEMPTS_STAKES if stakes else MAX_ATTEMPTS_ORDINARY)
+                     MAX_ATTEMPTS_STAKES if stakes else MAX_ATTEMPTS_ORDINARY,
+                     or_cap=MAX_OPENROUTER_STAKES if stakes
+                     else MAX_OPENROUTER_ORDINARY)
     deadline = budget.deadline
     try:
         draft_system = SYSTEM_BRAIN if stakes else SHORT_SYSTEM_BRAIN
