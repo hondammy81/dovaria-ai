@@ -24,7 +24,7 @@ def capability_report() -> dict:
          "and synthesis, no key"},
         {"name": "Image generation", "detail": "Pollinations free route; "
          "prompt is sent to Pollinations"},
-        {"name": "Web search", "detail": "DuckDuckGo Lite with Brave fallback, results with links"},
+        {"name": "Web search", "detail": "Bing, Marginalia, DuckDuckGo, and Brave free routes in that order, results with links"},
         {"name": "Read public pages", "detail": "SSRF-guarded fetch, "
          "text extraction, source link kept"},
         {"name": "File upload", "detail": "Text, markdown, CSV, JSON read "
@@ -39,13 +39,10 @@ def capability_report() -> dict:
         {"name": "Streaming replies", "detail": "Reply delivered in chunks "
          "over server-sent events"},
     ]
-    if groq:
-        live.append({"name": "Vision", "detail": "Uploaded images described "
-                     "by Groq free vision model qwen/qwen3.8-27b"})
+    live.append({"name": "Vision", "detail": "Uploaded images described "
+                 "by Groq, then OpenRouter free, then Pollinations "
+                 "keyless; the image goes to the provider that answers"})
     needs_account = []
-    if not groq:
-        needs_account.append({"name": "Vision", "detail": "Needs a free "
-                              "Groq API key set on the server"})
     needs_account += [
         {"name": "Email, calendar, contacts", "detail": "Each person "
          "connects their own account; interface ready, nothing connected"},

@@ -1,13 +1,17 @@
 """Web search and safe public page reading for Dovaria AI.
 
-Search uses DuckDuckGo Lite (keyless, verified live Dec 22, 2026).
+Search is keyless and multi-route. Bing HTML and Marginalia's public
+JSON endpoint run before DuckDuckGo Lite and Brave because the latter
+two rate-limited Render's shared address on Dec 22, 2026.
 Page reading is SSRF-guarded: http/https only, every resolved address
 must be public, redirects are re-validated hop by hop, response size
 and time are capped, and only text-like content is returned.
 """
 from __future__ import annotations
 
+import base64
 import html
+import json
 import ipaddress
 import re
 import socket
@@ -180,13 +184,37 @@ _SNIPPET_RE = re.compile(
 
 
 def _clean(fragment: str) -> str:
-    return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+    text = html.unescape(re.sub(r"<[^>]+>", " ", str(fragment)))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _valid_result(title, url, snippet=""):
+    title, url = _clean(title), html.unescape(str(url or "")).strip()
+    if url.startswith("//"):
+        url = "https:" + url
+    if not title or not url.startswith(("http://", "https://")):
+        return None
+    return {"title": title[:300], "url": url,
+            "snippet": _clean(snippet)[:500]}
+
+
+def _dedupe(results, limit):
+    seen, out = set(), []
+    for result in results:
+        if not result or result["url"] in seen:
+            continue
+        seen.add(result["url"])
+        out.append(result)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def _ddg_search(query: str, limit: int) -> list[dict]:
     url = ("https://lite.duckduckgo.com/lite/?q="
            + urllib.parse.quote_plus(query))
-    _, body, _ = fetch_public(url, max_bytes=400_000, browser_ua=True)
+    _, body, _ = fetch_public(url, max_bytes=400_000, timeout=10,
+                              browser_ua=True)
     page = body.decode("utf-8", "replace")
     snippets = [_clean(s) for s in _SNIPPET_RE.findall(page)]
     results = []
@@ -195,15 +223,9 @@ def _ddg_search(query: str, limit: int) -> list[dict]:
         if "uddg=" in href:
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
             href = (qs.get("uddg") or [href])[0]
-        if href.startswith("//"):
-            href = "https:" + href
-        if not href.startswith(("http://", "https://")):
-            continue
-        results.append({"title": _clean(title), "url": href,
-                        "snippet": snippets[i] if i < len(snippets) else ""})
-        if len(results) >= limit:
-            break
-    return results
+        results.append(_valid_result(
+            title, href, snippets[i] if i < len(snippets) else ""))
+    return _dedupe(results, limit)
 
 
 _BRAVE_BLOCK_RE = re.compile(
@@ -215,35 +237,131 @@ _BRAVE_BLOCK_RE = re.compile(
 def _brave_search(query: str, limit: int) -> list[dict]:
     url = ("https://search.brave.com/search?q="
            + urllib.parse.quote_plus(query))
-    _, body, _ = fetch_public(url, max_bytes=900_000, browser_ua=True)
+    _, body, _ = fetch_public(url, max_bytes=900_000, timeout=10,
+                              browser_ua=True)
     page = body.decode("utf-8", "replace")
     results = []
     for cite, title, snippet in _BRAVE_BLOCK_RE.findall(page):
         cite_text = _clean(cite).replace("›", "/").replace(" ", "")
         if not cite_text.startswith("http"):
             cite_text = "https://" + cite_text
-        results.append({"title": html.unescape(title), "url": cite_text,
-                        "snippet": _clean(snippet)[:300]})
-        if len(results) >= limit:
-            break
-    return results
+        results.append(_valid_result(title, cite_text, snippet))
+    return _dedupe(results, limit)
+
+
+_BING_BLOCK_RE = re.compile(
+    r'<li[^>]+class="[^"]*\bb_algo\b[^"]*"[^>]*>(.*?)</li>', re.S | re.I)
+_BING_LINK_RE = re.compile(
+    r'<h2[^>]*>\s*<a[^>]+href=["\']([^"\']+)["\'][^>]*>(.*?)</a>',
+    re.S | re.I)
+_BING_SNIPPET_RE = re.compile(
+    r'class="[^"]*\bb_caption\b[^"]*"[^>]*>.*?<p[^>]*>(.*?)</p>',
+    re.S | re.I)
+_BING_ANY_P_RE = re.compile(r"<p[^>]*>(.*?)</p>", re.S | re.I)
+
+
+def _bing_destination(href: str) -> str:
+    """Decode Bing's /ck/a?...&u=a1<base64url> click wrapper."""
+    href = html.unescape(href)
+    parsed = urllib.parse.urlparse(href)
+    if parsed.netloc.endswith("bing.com") and parsed.path.startswith("/ck/"):
+        encoded = (urllib.parse.parse_qs(parsed.query).get("u") or [""])[0]
+        if encoded.startswith("a1"):
+            encoded = encoded[2:]
+        try:
+            padded = encoded + "=" * (-len(encoded) % 4)
+            decoded = base64.urlsafe_b64decode(padded).decode("utf-8")
+            if decoded.startswith(("http://", "https://")):
+                return decoded
+        except Exception:
+            pass
+    return href
+
+
+def parse_bing_html(page: str, limit: int = 6) -> list[dict]:
+    results = []
+    for block in _BING_BLOCK_RE.findall(page):
+        match = _BING_LINK_RE.search(block)
+        if not match:
+            continue
+        href = _bing_destination(match.group(1))
+        host = urllib.parse.urlparse(href).netloc.lower()
+        if host.endswith("bing.com") or host.endswith("microsoft.com"):
+            continue
+        snippet = _BING_SNIPPET_RE.search(block) or _BING_ANY_P_RE.search(block)
+        results.append(_valid_result(
+            match.group(2), href, snippet.group(1) if snippet else ""))
+    return _dedupe(results, limit)
+
+
+def _bing_search(query: str, limit: int) -> list[dict]:
+    url = ("https://www.bing.com/search?q="
+           + urllib.parse.quote_plus(query)
+           + f"&count={max(limit, 10)}&setlang=en-US")
+    _, body, _ = fetch_public(url, max_bytes=900_000, timeout=10,
+                              browser_ua=True)
+    return parse_bing_html(body.decode("utf-8", "replace"), limit)
+
+
+def parse_marginalia_payload(payload, limit: int = 6) -> list[dict]:
+    rows = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    return _dedupe([
+        _valid_result(row.get("title"), row.get("url"),
+                      row.get("description") or row.get("snippet") or "")
+        for row in rows if isinstance(row, dict)], limit)
+
+
+def _marginalia_search(query: str, limit: int) -> list[dict]:
+    # Marginalia's documented public endpoint: no account or personal
+    # key, shared rate limit, JSON results. It is a niche index, so it
+    # backs up Bing rather than replacing mainstream search.
+    url = ("https://api.marginalia.nu/public/search/"
+           + urllib.parse.quote(query, safe="")
+           + f"?count={limit}")
+    _, body, _ = fetch_public(url, max_bytes=400_000, timeout=10)
+    try:
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except ValueError as exc:
+        raise UnsafeURLError("Marginalia returned unreadable data.") from exc
+    return parse_marginalia_payload(payload, limit)
 
 
 def web_search(query: str, limit: int = 6) -> list[dict]:
-    """Keyless search: DuckDuckGo Lite, Brave fallback when DDG
-    rate-limits the shared IP (anomaly page). [{title,url,snippet}]."""
+    """Keyless search, ordered for shared-IP reliability.
+
+    Bing (mainstream index, lighter bot wall) -> Marginalia public
+    JSON (official endpoint, tolerant of automation, niche index) ->
+    DuckDuckGo Lite -> Brave. The last two stay as fallbacks even
+    though both rate-limited Render's shared IP on Dec 22, 2026.
+    Failure is reported only after every route fails or returns no
+    usable results, with each route's status named.
+    """
     query = query.strip()[:200]
     if not query:
         raise UnsafeURLError("Search needs a query.")
-    errors = []
-    for engine in (_ddg_search, _brave_search):
+    limit = max(1, min(10, int(limit)))
+    engines = (("Bing", _bing_search),
+               ("Marginalia", _marginalia_search),
+               ("DuckDuckGo", _ddg_search),
+               ("Brave", _brave_search))
+    failures = []
+    for name, engine in engines:
         try:
             results = engine(query, limit)
-            if results:
-                return results
         except UnsafeURLError as exc:
-            errors.append(str(exc))
-    if errors:
-        raise UnsafeURLError("Search routes are rate limited right now. "
-                             "Try again in a few minutes.")
-    return []
+            failures.append(f"{name} HTTP {exc.status}" if exc.status
+                            else f"{name} unavailable")
+            continue
+        except Exception:
+            failures.append(f"{name} unavailable")
+            continue
+        if results:
+            return results
+        failures.append(f"{name} no results")
+    if all(item.endswith("no results") for item in failures):
+        return []
+    raise UnsafeURLError(
+        "every free search route failed (" + "; ".join(failures) +
+        "). Try again in a few minutes.")

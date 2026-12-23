@@ -133,3 +133,143 @@ def test_capabilities_honest_buckets():
     names = [c["name"] for c in report["not_built"]]
     assert any("Video" in n for n in names)
     assert EXTENSIONS.status()["connectors"] == []
+
+
+def test_bing_parser_decodes_redirect_and_snippet():
+    import base64
+    from dovaria_ai.webtools import parse_bing_html
+    target = "https://example.com/dovaria"
+    encoded = "a1" + base64.urlsafe_b64encode(target.encode()).decode().rstrip("=")
+    page = f"""
+    <ol id="b_results">
+      <li class="b_algo"><h2><a href="https://www.bing.com/ck/a?u={encoded}">
+        Dovaria <strong>AI</strong></a></h2>
+        <div class="b_caption"><p>A live agent &amp; friend.</p></div></li>
+      <li class="b_algo"><h2><a href="https://www.bing.com/search?q=x">
+        Internal</a></h2><p>skip</p></li>
+      <li class="b_algo"><h2><a href="{target}">Duplicate</a></h2></li>
+    </ol>"""
+    results = parse_bing_html(page)
+    assert results == [{"title": "Dovaria AI", "url": target,
+                        "snippet": "A live agent & friend."}]
+
+
+def test_marginalia_parser():
+    from dovaria_ai.webtools import parse_marginalia_payload
+    payload = {"results": [
+        {"title": "Small web", "url": "https://example.org/",
+         "description": "Plain text page"},
+        {"title": "Bad", "url": "javascript:alert(1)", "description": "x"},
+        {"title": "Dup", "url": "https://example.org/", "description": "y"},
+    ]}
+    assert parse_marginalia_payload(payload) == [
+        {"title": "Small web", "url": "https://example.org/",
+         "snippet": "Plain text page"}]
+    assert parse_marginalia_payload({"nope": []}) == []
+
+
+def test_web_search_fallback_order_and_honest_failure(monkeypatch):
+    import dovaria_ai.webtools as webtools
+    calls = []
+
+    def fail(status):
+        def engine(query, limit):
+            calls.append(status)
+            raise webtools.UnsafeURLError("x", status=status)
+        return engine
+
+    monkeypatch.setattr(webtools, "_bing_search", fail(429))
+    monkeypatch.setattr(webtools, "_marginalia_search",
+                        lambda q, limit: [{"title": "T", "url": "https://e.example/",
+                                           "snippet": ""}])
+    monkeypatch.setattr(webtools, "_ddg_search", fail(403))
+    monkeypatch.setattr(webtools, "_brave_search", fail(429))
+    assert webtools.web_search("Dovaria AI")[0]["title"] == "T"
+    assert calls == [429]
+
+    monkeypatch.setattr(webtools, "_marginalia_search", fail(503))
+    try:
+        webtools.web_search("Dovaria AI")
+        raise AssertionError("search should fail after all routes")
+    except webtools.UnsafeURLError as exc:
+        message = str(exc)
+        for part in ("Bing HTTP 429", "Marginalia HTTP 503",
+                     "DuckDuckGo HTTP 403", "Brave HTTP 429"):
+            assert part in message
+
+
+def test_vision_groq_403_falls_back_to_openrouter_free(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+    import dovaria_ai.media as media
+
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-not-real")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-not-real")
+    seen = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"choices": [{"message": {
+                "content": "A red tower at dusk."}}]}).encode()
+
+    def fake_urlopen(req, timeout=0):
+        payload = json.loads(req.data.decode())
+        seen.append((req.full_url, payload, req.headers))
+        if "api.groq.com" in req.full_url:
+            body = io.BytesIO(json.dumps({"error": {
+                "code": "model_permission_denied",
+                "message": "Model access denied for this organization"}}).encode())
+            raise urllib.error.HTTPError(
+                req.full_url, 403, "Forbidden", hdrs=None, fp=body)
+        return Response()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    text = media.describe_image(b"\xff\xd8\xff" + b"x" * 100,
+                                "image/jpeg", "What is this?")
+    assert text == "A red tower at dusk."
+    groq_payload = seen[0][1]
+    assert groq_payload["model"] == "qwen/qwen3.8-27b"
+    assert groq_payload["max_completion_tokens"] == 1024
+    assert "max_tokens" not in groq_payload
+    assert groq_payload["reasoning_format"] == "hidden"
+    content = groq_payload["messages"][0]["content"]
+    assert content[1]["image_url"]["url"].startswith(
+        "data:image/jpeg;base64,")
+    assert seen[0][2].get("User-agent", "").startswith("DovariaAI/")
+    assert seen[1][1]["model"].endswith(":free")
+
+
+def test_vision_all_routes_fail_with_safe_detail(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+    import dovaria_ai.media as media
+
+    monkeypatch.setenv("GROQ_API_KEY", "groq-secret-value")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    def fake_urlopen(req, timeout=0):
+        body = io.BytesIO(json.dumps({"error": {
+            "code": "denied",
+            "message": "Bearer groq-secret-value data:image/jpeg;base64,AAAA"}}).encode())
+        raise urllib.error.HTTPError(
+            req.full_url, 403, "Forbidden", hdrs=None, fp=body)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    try:
+        media.describe_image(b"\xff\xd8\xffabc", "image/jpeg")
+        raise AssertionError("vision should fail")
+    except ValueError as exc:
+        message = str(exc)
+        assert "Groq HTTP 403" in message and "Pollinations HTTP 403" in message
+        assert "groq-secret-value" not in message
+        assert "base64,AAAA" not in message

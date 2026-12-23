@@ -6,7 +6,7 @@ spoken replies, per-person memory, tasks and reminders underneath,
 and hard gates on send, submit, pay, account, and deploy. Free routes
 only. It stands alone: no platform banner, no third-party branding.
 
-## Tools (build all1, Dec 22, 2026)
+## Tools (build all2, Dec 22, 2026)
 
 Structured tool routing runs before the model:
 
@@ -14,13 +14,19 @@ Structured tool routing runs before the model:
   Pollinations Classic free route (keyless, one image per 45 seconds
   per network, 768x768 area cap, small logo on free images; the prompt
   is sent to Pollinations). Shown in chat with a download link.
-- Web search: "search for ..." via DuckDuckGo Lite with a Brave
-  fallback, results with source links. "read <link>" fetches a public
+- Web search: "search for ..." via Bing HTML, Marginalia public
+  JSON, DuckDuckGo Lite, then Brave, in that order for shared-IP
+  reliability; no key, results with source links. Failure names
+  every route only after all four fail. "read <link>" fetches a public
   page through an SSRF guard (public addresses only, redirects
   re-validated, size and time capped) and summarizes with the source.
-- File upload (attach button, 4 MB max): images go to vision when
-  `GROQ_API_KEY` is set (Groq free preview model `qwen/qwen3.8-27b`,
-  env `GROQ_VISION_MODEL` overrides); txt/md/csv/json/code files are
+- File upload (attach button, 4 MB max): images go to vision via
+  Groq `qwen/qwen3.8-27b` when `GROQ_API_KEY` is set (env
+  `GROQ_VISION_MODEL` overrides), then one OpenRouter `:free` vision
+  model when `OPENROUTER_API_KEY` is set, then Pollinations Classic
+  keyless vision. The image is sent to the provider that answers.
+  Provider error code/message is logged and shown safely, with no
+  key or image data. txt/md/csv/json/code files are
   read, CSVs summarized locally. Other types are refused plainly.
 - Documents: "make a pdf called Notes: ..." creates downloadable
   txt, md, CSV, HTML (escaped), or PDF. Links expire in about an hour.
