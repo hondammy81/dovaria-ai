@@ -93,15 +93,23 @@ class DovariaAI:
         # free route failed). Greeting and name intro are handled
         # here, and the name is remembered for this person only.
         if _GREET_RE.match(msg):
-            return self._reply(person_id, msg,
-                               "Hello. Dovaria AI here. What are we working on?")
+            name = self._known_name(person_id)
+            hi = f"Hey {name}." if name else "Hey."
+            if self.histories.get(person_id):
+                return self._reply(person_id, msg,
+                                   f"{hi} Still here. Where were we?")
+            return self._reply(
+                person_id, msg,
+                f"{hi} Good to see you. What's on your mind, work or "
+                "just talk?")
         m = _NAME_RE.match(msg)
         if m:
             name = m.group(1).strip().title()
             self.memory.remember(person_id, "fact", f"Name is {name}")
-            return self._reply(person_id, msg,
-                               f"Good to meet you, {name}. I have that saved "
-                               "for you only. What are we working on?")
+            return self._reply(
+                person_id, msg,
+                f"{name}. Good, now I know who I'm talking to. Where are "
+                "you based, and what are you building these days?")
 
         tool = self._route_tool(person_id, msg)
         if tool is not None:
@@ -141,6 +149,15 @@ class DovariaAI:
         self.histories[person_id] = reply.history
         return {"reply": reply.text, "route": reply.route,
                 "revised": reply.revised, "refused_action": reply.refused_action}
+
+    def _known_name(self, person_id: str) -> str | None:
+        try:
+            for item in self.memory.recall(person_id):
+                if item["text"].startswith("Name is "):
+                    return item["text"][8:].strip() or None
+        except Exception:
+            pass
+        return None
 
     # -- structured tool routing -------------------------------------
     def _route_tool(self, person_id: str, msg: str) -> dict | None:
