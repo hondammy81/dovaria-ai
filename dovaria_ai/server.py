@@ -24,7 +24,7 @@ from .documents import get_artifact
 
 AGENT = DovariaAI()
 PLATFORM = AGENT.platform
-BUILD = "all10"
+BUILD = "all11"
 MAX_BODY = 6_000_000
 _RATE: dict[str, list[float]] = {}
 _RATE_LOCK = threading.Lock()
@@ -47,27 +47,27 @@ def _rate_ok(ip: str) -> bool:
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Dovaria AI</title><link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#0d1117"><link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#faf3ea"><link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
-:root{--ink:#0d1117;--panel:rgba(19,26,34,.82);--panel2:rgba(28,38,50,.72);--line:rgba(143,163,179,.22);--text:#e8eef4;--muted:#9db0c0;--ember:#e2703a;--mint:#7fd1ae}
-*{box-sizing:border-box}html,body{height:100%}
-body{font-family:system-ui,-apple-system,sans-serif;margin:0;color:var(--text);display:flex;height:100dvh;overflow:hidden;background:var(--ink)}
-body:before{content:"";position:fixed;inset:0;background:url(/tower.webp?v=all10) center 28%/cover no-repeat;opacity:.34;filter:saturate(.85)}
-body:after{content:"";position:fixed;inset:0;background:linear-gradient(100deg,rgba(13,17,23,.96) 0%,rgba(13,17,23,.88) 42%,rgba(13,17,23,.55) 78%,rgba(13,17,23,.82)),linear-gradient(to top,var(--ink),transparent 45%)}
+:root{--ink:#faf3ea;--panel:rgba(255,252,247,.88);--panel2:rgba(255,246,235,.8);--line:rgba(146,96,58,.24);--text:#2b1d12;--muted:#7a5f4a;--ember:#d95f26;--mint:#1f7a55}
+*{box-sizing:border-box}html,body{height:100%;width:100%;max-width:100%;overflow:hidden}img,video,table,pre{max-width:100%}pre{overflow:auto}
+body{font-family:system-ui,-apple-system,sans-serif;margin:0;color:var(--text);display:flex;height:100vh;height:100dvh;overflow:hidden;background:var(--ink);-webkit-text-size-adjust:100%}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background:url(/tower.webp?v=all11) center 28%/cover no-repeat;opacity:.2;filter:saturate(.9) brightness(1.35)}
+body:after{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(100deg,rgba(250,243,234,.97) 0%,rgba(250,243,234,.9) 42%,rgba(250,240,226,.68) 78%,rgba(250,243,234,.88)),linear-gradient(to top,var(--ink),transparent 45%)}
 .serif{font-family:Georgia,"Iowan Old Style",serif}
 #welcome{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;text-align:center;transition:opacity .45s;background:var(--ink)}
 #welcome.gone{opacity:0;pointer-events:none}
-#welcome img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 30%}
-#welcome .veil{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(13,17,23,.2),transparent 40%,rgba(13,17,23,.9) 78%,var(--ink))}
-#welcome .inner{position:relative;padding:0 22px 9dvh;max-width:640px}
+#welcome img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 30%;filter:brightness(1.18) saturate(.95)}
+#welcome .veil{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(250,243,234,.25),transparent 35%,rgba(250,243,234,.88) 72%,var(--ink))}
+#welcome .inner{position:relative;padding:0 22px calc(8dvh + env(safe-area-inset-bottom));width:100%;max-width:640px}
 .kicker{letter-spacing:.32em;font-size:11px;color:var(--ember);font-weight:700;text-transform:uppercase}
 #welcome h1{font-size:clamp(38px,7vw,58px);line-height:1.05;margin:12px 0 10px;font-weight:500}
-#welcome p{color:#c7d3de;line-height:1.55;margin:0 auto 24px;max-width:520px}
+#welcome p{color:#5d4632;line-height:1.55;margin:0 auto 24px;max-width:520px}
 .btn{background:var(--ember);color:#fff;border:0;border-radius:999px;padding:12px 26px;font-weight:700;cursor:pointer;font-size:14px}
 .btn:hover{filter:brightness(1.1)} .btn.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
 .btn.small{padding:7px 13px;font-size:12.5px}
 .honest{margin-top:14px;font-size:12.5px;color:var(--muted)}
-nav{position:relative;z-index:2;width:222px;flex:0 0 222px;padding:18px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto;background:linear-gradient(to right,rgba(13,17,23,.92),rgba(13,17,23,.55) 82%,transparent)}
+nav{position:relative;z-index:2;width:222px;flex:0 0 222px;padding:18px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto;background:linear-gradient(to right,rgba(250,243,234,.95),rgba(250,243,234,.6) 82%,transparent)}
 .brand{display:flex;gap:10px;align-items:center;padding:2px 8px 8px}
 .brand .dot{width:30px;height:30px;border-radius:50% 50% 50% 6px;background:linear-gradient(145deg,var(--ember),#9c3f1d);display:grid;place-items:center;font-family:Georgia,serif}
 .brand b{font-size:19px}.brand small{display:block;color:var(--muted);font-size:11px}
@@ -77,69 +77,122 @@ nav a:hover{background:var(--panel);color:var(--text)} nav a.on{color:var(--text
 nav a svg{width:16px;height:16px;flex:0 0 16px} nav .sp{flex:1}
 #status{font-size:11.5px;color:var(--muted);padding:8px 9px;line-height:1.5}
 #status i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mint);margin-right:6px}
-main{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;min-width:0}
-#topbar{display:none}
-.wrap{flex:1;overflow:auto;padding:30px 20px 18px;width:100%;max-width:820px;margin:0 auto;scrollbar-width:thin}
+main{position:relative;z-index:1;flex:1 1 auto;display:flex;flex-direction:column;min-width:0;min-height:0}
+#topbar{display:grid;grid-template-columns:52px 1fr auto;align-items:start;gap:8px;padding:12px 14px 4px;position:relative;z-index:3;max-width:820px;width:100%;margin:0 auto}
+#topbar .who{display:flex;flex-direction:column;align-items:center;gap:0;min-width:0;justify-self:center}
+#topbar .namepill{margin-top:-11px;position:relative;z-index:2;background:rgba(46,42,38,.92);color:#fff;border-radius:999px;padding:3px 14px 4px;font-size:13.5px;font-weight:600;white-space:nowrap;box-shadow:0 4px 14px rgba(60,35,15,.25)}
+#topstatus{color:var(--muted);font-size:11px;margin-top:3px;white-space:nowrap}
+#topbar .icons{display:flex;gap:2px;flex:0 0 auto;background:rgba(255,252,247,.92);border:1px solid var(--line);border-radius:999px;padding:4px;box-shadow:0 6px 18px rgba(120,70,30,.12)}
+#menubtn{width:48px;height:48px;border-radius:50%;background:rgba(255,252,247,.92);border:1px solid var(--line);box-shadow:0 6px 18px rgba(120,70,30,.12)}
+.iconbtn{width:38px;height:38px;border-radius:50%;border:1px solid transparent;background:transparent;color:var(--text);display:grid;place-items:center;cursor:pointer;padding:0}
+.iconbtn:hover{background:var(--panel2);border-color:var(--line)}
+.iconbtn svg{width:19px;height:19px}
+.iconbtn.live{background:var(--ember);color:#fff}
+.avatar{position:relative;width:62px;height:62px;flex:0 0 62px;border-radius:50%;background:radial-gradient(circle at 35% 28%,#ffe3ba,#f59a4e 42%,#d95f26 72%,#8a3413);box-shadow:0 0 0 3px rgba(217,95,38,.16),0 8px 20px rgba(194,78,29,.35);animation:emberFloat 3.4s ease-in-out infinite}
+.avatar:before{content:"";position:absolute;inset:-5px;border-radius:50%;border:1.5px solid rgba(217,95,38,.35);animation:emberPulse 2.6s ease-out infinite}
+.avatar .eye{position:absolute;top:24px;width:4.5px;height:6px;border-radius:99px;background:#3a1c0c;animation:emberBlink 4.6s infinite}
+.avatar .eye.l{left:19px}.avatar .eye.r{right:19px}
+.avatar .mouth{position:absolute;left:50%;top:36px;width:13px;height:7px;border-bottom:2.5px solid #3a1c0c;border-radius:0 0 99px 99px;transform:translateX(-50%)}
+.avatar .spark{position:absolute;inset:-8px;animation:emberOrbit 7s linear infinite}
+.avatar .spark i{position:absolute;top:0;left:50%;width:5px;height:5px;border-radius:50%;background:#f59a4e;box-shadow:0 0 8px #f59a4e}
+.avatar.listening{animation-duration:1.1s}
+.avatar.talking{animation:emberTalk .55s ease-in-out infinite}
+@keyframes emberFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes emberPulse{0%{transform:scale(.92);opacity:.9}100%{transform:scale(1.18);opacity:0}}
+@keyframes emberBlink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.12)}}
+@keyframes emberOrbit{to{transform:rotate(360deg)}}
+@keyframes emberTalk{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+@media(prefers-reduced-motion:reduce){.avatar,.avatar:before,.avatar .eye,.avatar .spark{animation:none}}
+#menu{position:fixed;inset:0;z-index:25;background:rgba(90,55,25,.32);display:none}
+#menu.open{display:block}
+#menu .sheet{position:absolute;top:calc(70px + env(safe-area-inset-top));left:12px;width:min(300px,calc(100vw - 24px));background:rgba(255,252,247,.98);border:1px solid var(--line);border-radius:20px;padding:10px;box-shadow:0 24px 60px rgba(120,70,30,.28)}
+#menu .sheet a{display:flex;gap:11px;align-items:center;padding:11px 12px;border-radius:13px;color:var(--text);cursor:pointer;font-size:15px}
+#menu .sheet a:hover{background:var(--panel2)}
+#menu .sheet svg{width:18px;height:18px;color:var(--ember)}
+.wrap{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;padding:30px 20px 18px;width:100%;max-width:820px;margin:0 auto;scrollbar-width:thin}
 .viewhead{margin:4px 2px 18px}.viewhead h2{font-family:Georgia,serif;font-weight:500;font-size:clamp(27px,4.5vw,38px);margin:5px 0 6px}
 .viewhead p{color:var(--muted);margin:0;line-height:1.55;max-width:620px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
-.card{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px 18px 18px 5px;padding:15px 16px;margin:0 0 12px;backdrop-filter:blur(10px);line-height:1.55;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:12px}
+.card{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px 18px 18px 5px;padding:15px 16px;margin:0 0 12px;backdrop-filter:blur(10px);line-height:1.55;font-size:14px;min-width:0;overflow-wrap:anywhere}
 .card h3{margin:2px 0 6px;font-size:15.5px}.card .muted,.muted{color:var(--muted)}
 .card .meta{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ember);font-weight:700}
 .card .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px;align-items:center}
 .pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:11.5px;color:var(--muted)}
-.pill.open{color:var(--mint);border-color:rgba(127,209,174,.4)}
+.pill.open{color:var(--mint);border-color:rgba(31,122,85,.4)}
 .empty{border:1px dashed rgba(226,112,58,.45);background:rgba(226,112,58,.06)}
-input,textarea,select{width:100%;background:rgba(13,17,23,.72);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:11px 13px;font:inherit;font-size:14px;margin:5px 0}
+input,textarea,select{width:100%;background:rgba(255,255,255,.78);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:11px 13px;font:inherit;font-size:14px;margin:5px 0}
 input:focus,textarea:focus{outline:none;border-color:var(--ember)}
-form.inline{display:flex;gap:8px}form.inline input{flex:1;margin:0}form.inline .btn{flex:0 0 auto}
+form.inline{display:flex;gap:8px;flex-wrap:wrap}form.inline input{flex:1 1 160px;min-width:0;margin:0}form.inline .btn{flex:0 0 auto}
 .progress{height:6px;background:rgba(143,163,179,.18);border-radius:99px;overflow:hidden;margin:10px 0}
 .progress i{display:block;height:100%;background:linear-gradient(to right,var(--ember),var(--mint))}
 #log{display:flex;flex-direction:column}
 .hero{padding:8dvh 4px 26px}.hero h2{font-family:Georgia,serif;font-weight:500;font-size:clamp(32px,6vw,50px);line-height:1.08;margin:8px 0}
-.hero p{color:#c7d3de;line-height:1.6;max-width:560px}
+.hero p{color:#5d4632;line-height:1.6;max-width:560px}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
 .chip{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px}
 .chip:hover{border-color:var(--ember)}
-.msg{margin:7px 0;max-width:84%;padding:11px 15px;border-radius:18px 18px 18px 5px;white-space:pre-wrap;line-height:1.58;font-size:15px;overflow-wrap:anywhere;backdrop-filter:blur(8px)}
-.me{background:linear-gradient(145deg,#c85a2e,var(--ember));color:#fff;margin-left:auto;border-radius:18px 18px 5px 18px}
-.ai{background:var(--panel);border:1px solid var(--line)}
+.msg{margin:7px 0;max-width:84%;padding:12px 16px;border-radius:22px;white-space:pre-wrap;line-height:1.58;font-size:15px;overflow-wrap:anywhere;backdrop-filter:blur(8px)}
+.me{background:linear-gradient(145deg,#1a8cff,#0070e8);color:#fff;margin-left:auto;border-radius:22px}
+.ai{background:#2e2a26;color:#f7f1e8;border:1px solid rgba(46,42,38,.6);border-radius:22px}
 .route{font-size:11px;color:var(--muted);margin:1px 5px 9px}
-.msg img,.msg video{max-width:100%;border-radius:12px;display:block;margin-top:8px}.msg a{color:#ffb287}
+.msg img,.msg video{max-width:100%;border-radius:12px;display:block;margin-top:8px}.msg a{color:#b44a1e}
 .typing i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ember);margin-right:4px;animation:blink 1s infinite}
 .typing i:nth-child(2){animation-delay:.18s}.typing i:nth-child(3){animation-delay:.36s}
 @keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
-#composer{padding:10px 16px calc(14px + env(safe-area-inset-bottom));max-width:820px;width:100%;margin:0 auto}
-#composer .box{display:flex;gap:7px;align-items:flex-end;background:rgba(19,26,34,.92);border:1px solid var(--line);border-radius:24px;padding:7px;backdrop-filter:blur(12px)}
-#composer textarea{flex:1;border:0;background:none;resize:none;max-height:130px;margin:0;padding:9px 10px}
-#composer button{border-radius:999px;border:0;cursor:pointer;font-weight:700;padding:10px 15px;background:var(--ember);color:#fff}
-#composer button.ghost{background:transparent;color:var(--muted);border:1px solid var(--line);padding:10px 12px}
+#composer{flex:0 0 auto;padding:10px 16px calc(14px + env(safe-area-inset-bottom));max-width:820px;width:100%;margin:0 auto}
+#composer .box{display:flex;gap:4px;align-items:flex-end;background:rgba(255,252,247,.97);box-shadow:0 8px 28px rgba(120,70,30,.14);border:1px solid var(--line);border-radius:999px;padding:6px 8px;backdrop-filter:blur(12px)}
+#composer textarea{flex:1 1 auto;min-width:0;width:auto;border:0;background:none;resize:none;max-height:130px;margin:0;padding:9px 10px;font-size:16px;line-height:1.35}
+#composer button{display:grid;place-items:center;flex:0 0 auto;white-space:nowrap;border-radius:999px;border:0;cursor:pointer;font-weight:700;padding:10px;background:var(--ember);color:#fff}
+#composer button.ghost{background:transparent;color:var(--text);border:0;padding:10px}
 #attachname{font-size:12px;color:var(--muted);padding:0 10px 6px;display:none}
 @media(max-width:680px){
  body{flex-direction:column}
- nav{order:2;width:100%;flex:0 0 auto;flex-direction:row;overflow-x:auto;padding:7px 8px calc(7px + env(safe-area-inset-bottom));background:rgba(13,17,23,.94);border-top:1px solid var(--line)}
- .brand,.group,#status,nav .sp{display:none}
- nav a{flex-direction:column;gap:3px;font-size:10.5px;padding:7px 9px;white-space:nowrap}
- #topbar{display:flex;justify-content:space-between;align-items:center;padding:13px 16px 4px;position:relative;z-index:2}
- #topbar b{font-family:Georgia,serif;font-size:18px}#topbar span{color:var(--muted);font-size:11px}
- .wrap{padding:16px 14px 12px}.msg{max-width:92%}
+ main{order:1;width:100%}
+ nav{order:2;width:calc(100% - 20px);margin:0 auto calc(8px + env(safe-area-inset-bottom));flex:0 0 auto;flex-direction:row;overflow:hidden;gap:2px;padding:6px;background:rgba(255,252,247,.97);border:1px solid var(--line);border-radius:999px;box-shadow:0 10px 30px rgba(120,70,30,.16)}
+ .brand,.group,#status,nav .sp,#install{display:none!important}
+ nav a{flex:1 1 0;min-width:0;flex-direction:column;gap:2px;font-size:10px;line-height:1.15;padding:9px 1px;white-space:nowrap;overflow:hidden;text-align:center;border-radius:999px}
+ nav a[data-view=search],nav a[data-view=memory],nav a[data-view=rooms],nav a[data-view=caps]{display:none}
+ nav a span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+ nav a svg{width:19px;height:19px;flex:0 0 19px}
+ nav a.on{background:#2e2a26;color:#fff;box-shadow:none}
+ #topbar{padding:calc(10px + env(safe-area-inset-top)) 12px 2px}
+ .iconbtn{width:38px;height:38px}
+ .wrap{padding:14px 14px 10px}.msg{max-width:92%}
+ .hero{padding:3dvh 2px 18px}.hero h2{font-size:clamp(30px,9vw,42px)}
+ #welcome h1{font-size:clamp(34px,11vw,52px)}
+ #welcome .inner{padding:0 20px calc(7dvh + env(safe-area-inset-bottom))}
+ input,textarea,select{font-size:16px}
+ #composer{padding:6px 10px 8px}
+ #composer .box{gap:5px;padding:6px;border-radius:22px}
+ #composer button{padding:9px 13px;font-size:14px}
+ #composer button.ghost{padding:9px 10px}
+ #composer #mic{padding:9px 9px;font-size:13px}
+ .chip{padding:8px 12px;font-size:12.5px}
+ .card{padding:14px}
 }
 </style></head><body>
-<div id="welcome"><img src="/tower.webp?v=all10" alt="A glowing ember before a dark tower">
+<div id="welcome"><img src="/tower.webp?v=all11" alt="A glowing ember before a dark tower">
 <div class="veil"></div><div class="inner"><div class="kicker">Dovaria AI</div>
 <h1 class="serif">Awake in the tower.</h1>
 <p>Talk in fragments. It expands them, remembers per person, and keeps open loops until proof closes them.</p>
 <button class="btn" id="enter">Enter</button>
 <div class="honest">Still being built. Free routes only, so it may wake slowly.</div></div></div>
 <nav id="nav"></nav>
-<main><div id="topbar"><b>Dovaria AI</b><span>Awake in the tower</span></div>
+<main><div id="topbar">
+<button class="iconbtn" id="menubtn" title="Menu" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h16M4 16h16"/></svg></button>
+<div class="who"><span class="avatar" id="avatar"><span class="spark"><i></i></span><i class="eye l"></i><i class="eye r"></i><i class="mouth"></i></span><span class="namepill">Dovaria AI</span><span id="topstatus">Awake in the tower</span></div>
+<div class="icons">
+<button class="iconbtn" id="callbtn" title="Voice call" aria-label="Voice call"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
+<button class="iconbtn" id="giftbtn" title="Ideas" aria-label="Ideas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4"/><path d="M12 8v13M5 12v9h14v-9"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg></button>
+</div></div>
+<div id="menu"><div class="sheet" id="menusheet"></div></div>
 <div class="wrap" id="wrap"></div>
 <div id="composer"><div id="attachname"></div><div class="box">
 <input type="file" id="file" style="display:none">
-<button type="button" class="ghost" id="attach" title="Attach image or file">+</button>
-<textarea id="i" rows="1" placeholder="Talk to Dovaria AI"></textarea>
-<button type="button" class="ghost" id="mic">Voice</button>
-<button type="button" id="sendbtn">Send</button></div></div>
+<button type="button" class="ghost" id="attach" title="Attach image or file" aria-label="Attach image or file"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+<textarea id="i" rows="1" placeholder="Message"></textarea>
+<button type="button" class="ghost" id="mic" title="Dictate" aria-label="Dictate"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
+<button type="button" id="sendbtn" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></button></div></div>
 </main>
 <script>
 const wrap=document.getElementById('wrap'),inp=document.getElementById('i');
@@ -171,7 +224,7 @@ async function go(v){view=v;nav.querySelectorAll('a').forEach(a=>a.classList.tog
 /* ---------- Chat ---------- */
 function showChat(){if(chatStarted)return;
  wrap.innerHTML='<div id="log"><div class="hero"><div class="kicker">Inside the tower</div>'+
- '<h2>What are we<br>working on?</h2><p>Give me a fragment. I will expand it, check what needs checking, remember what matters for you only, and keep the loop open until proof closes it.</p>'+
+ '<h2>Hey, I\'m Dovaria AI.</h2><p>Your agent in the tower. Talk to me in fragments, I expand them. I remember what matters for you only, I check before I conclude, and I keep loops open until proof closes them. Work or just talk, both fine. What is on your mind?</p>'+
  '<div class="chips">'+['Search for what changed in AI today','Weather in Southfield','Draw a tower at night','Add goal: finish one thing today','What do you remember about me?'].map(s=>'<button class="chip" data-say="'+esc(s)+'">'+esc(s)+'</button>').join('')+'</div></div></div>';
  wrap.querySelectorAll('[data-say]').forEach(b=>b.onclick=()=>send(b.dataset.say));}
 function addMsg(t,c,route,attachments){chatStarted=true;const hero=wrap.querySelector('.hero');if(hero)hero.remove();
@@ -212,10 +265,39 @@ fileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;
 document.getElementById('mic').onclick=()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!SR){addMsg('Voice input is not supported in this browser. Type instead, or open Dovaria AI in Chrome.','ai');return}
  const rec=new SR();rec.lang='en-US';inp.placeholder='Listening...';
- rec.onresult=async e=>{inp.placeholder='Talk to Dovaria AI';const reply=await send(e.results[0][0].transcript);
+ rec.onresult=async e=>{inp.placeholder='Message';const reply=await send(e.results[0][0].transcript);
   if(reply&&window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance(reply.slice(0,600)))};
- rec.onerror=()=>{inp.placeholder='Talk to Dovaria AI';addMsg('I did not catch that. Tap Voice and try again, or type it.','ai')};
+ rec.onerror=()=>{inp.placeholder='Message';addMsg('I did not catch that. Tap Voice and try again, or type it.','ai')};
  rec.start()};
+/* ---------- Top bar: menu, search, settings, voice call ---------- */
+const avatar=document.getElementById('avatar'),topstatus=document.getElementById('topstatus');
+const menu=document.getElementById('menu');
+document.getElementById('menusheet').innerHTML=NAV.flatMap(([g,items])=>items).map(([v,label])=>
+ '<a data-view="'+v+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'+ICONS[v]+'</svg>'+label+'</a>').join('');
+document.getElementById('menubtn').onclick=e=>{e.stopPropagation();menu.classList.toggle('open')};
+menu.onclick=e=>{const a=e.target.closest('a');menu.classList.remove('open');if(a)go(a.dataset.view)};
+document.getElementById('giftbtn').onclick=()=>go('ideas');
+let callActive=false,callRec=null;
+function setCall(on){callActive=on;document.getElementById('callbtn').classList.toggle('live',on);
+ avatar.classList.toggle('listening',on);if(!on)avatar.classList.remove('talking');
+ topstatus.textContent=on?'On a call, listening':'Awake in the tower';
+ if(!on){if(callRec)try{callRec.stop()}catch(e){} if(window.speechSynthesis)speechSynthesis.cancel()}}
+function callListen(){if(!callActive)return;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ callRec=new SR();callRec.lang='en-US';
+ callRec.onresult=async e=>{const reply=await send(e.results[0][0].transcript);
+  if(!callActive)return;
+  if(reply&&window.speechSynthesis){avatar.classList.add('talking');
+   const u=new SpeechSynthesisUtterance(reply.slice(0,700));
+   u.onend=()=>{avatar.classList.remove('talking');callListen()};
+   u.onerror=()=>{avatar.classList.remove('talking');callListen()};
+   speechSynthesis.speak(u)}else callListen()};
+ callRec.onerror=e=>{if(callActive&&e.error==='no-speech')callListen();
+  else if(callActive){setCall(false);addMsg('The call dropped: '+(e.error||'microphone error')+'. Tap the call icon to try again.','ai')}};
+ try{callRec.start()}catch(e){}}
+document.getElementById('callbtn').onclick=()=>{if(callActive){setCall(false);return}
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){addMsg('Voice calls need speech recognition, which this browser does not offer. Chrome has it. Typing works everywhere.','ai');return}
+ go('chat');setCall(true);callListen()};
 /* ---------- Search ---------- */
 function showSearch(){wrap.innerHTML=head('Talk','Search','Real web search through free routes, relevance filtered. Junk is refused, sources stay attached.')+
  '<div class="card"><form class="inline" id="sf"><input id="sq" placeholder="What should I look up?" autocomplete="off"><button class="btn">Search</button></form>'+
@@ -408,13 +490,13 @@ api('/health').then(j=>{document.getElementById('statustext').textContent='Tower
 const welcome=document.getElementById('welcome');
 if(sessionStorage.getItem('dovaria_entered'))welcome.style.display='none';
 document.getElementById('enter').onclick=()=>{sessionStorage.setItem('dovaria_entered','1');
- welcome.classList.add('gone');setTimeout(()=>welcome.style.display='none',450);inp.focus()};
+ welcome.classList.add('gone');setTimeout(()=>welcome.style.display='none',450);if(window.innerWidth>680)inp.focus()};
 go('chat');
 </script></body></html>
 """
 
 ICON = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
-        b'<rect width="100" height="100" rx="20" fill="#0d1117"/>'
+        b'<rect width="100" height="100" rx="20" fill="#faf3ea"/>'
         b'<text x="50" y="68" font-size="58" text-anchor="middle" fill="#e2703a" '
         b'font-family="sans-serif" font-weight="bold">D</text></svg>')
 
@@ -690,7 +772,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({
                 "name": "Dovaria AI", "short_name": "Dovaria",
                 "start_url": "/", "display": "standalone",
-                "background_color": "#0d1117", "theme_color": "#0d1117",
+                "background_color": "#faf3ea", "theme_color": "#faf3ea",
                 "icons": [{"src": "/icon.svg", "sizes": "any",
                            "type": "image/svg+xml"}],
             })
