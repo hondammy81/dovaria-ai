@@ -24,5 +24,42 @@ class ViewQualityTests(unittest.TestCase):
         self.assertEqual(server._memory_kind(person, "feed_prompt"),
                          "open loops first")
 
+    def test_light_warm_background(self):
+        page = server.PAGE
+        self.assertIn("--ink:#faf3ea", page)
+        self.assertIn("--text:#2b1d12", page)
+        self.assertIn('content="#faf3ea"', page)
+        self.assertNotIn("rgba(13,17,23", page)
+
+    def test_reference_layout_own_identity(self):
+        page = server.PAGE
+        for marker in ['id="menubtn"', 'class="avatar" id="avatar"',
+                       'class="namepill">Dovaria AI', 'id="callbtn"',
+                       'id="giftbtn"', 'placeholder="Message"',
+                       "emberFloat", "emberBlink", "Hey, I\\'m Dovaria AI",
+                       "nav a[data-view=search]"]:
+            self.assertIn(marker, page)
+        self.assertIn(".me{background:linear-gradient(145deg,#1a8cff", page)
+        self.assertIn(".ai{background:#2e2a26", page)
+
+    def test_mobile_fit_390(self):
+        page = server.PAGE
+        # iOS zoom guard: inputs at 16px on mobile, composer always.
+        self.assertIn("input,textarea,select{font-size:16px}", page)
+        self.assertIn("#composer textarea{flex:1 1 auto;min-width:0", page)
+        # Nav fits 390px: nine equal cells, no horizontal scroll.
+        self.assertIn("nav a{flex:1 1 0;min-width:0", page)
+        self.assertIn("overflow:hidden;gap:2px", page)
+        self.assertNotIn("overflow-x:auto", page)
+        # Composer and main cannot be pushed off screen.
+        self.assertIn("main{position:relative;z-index:1;flex:1 1 auto;"
+                      "display:flex;flex-direction:column;min-width:0;"
+                      "min-height:0}", page)
+        self.assertIn("#composer{flex:0 0 auto", page)
+        self.assertIn("touch-action:pan-y", page)
+        self.assertIn("pointer-events:none", page)
+        # No keyboard pop on phones after Enter.
+        self.assertIn("if(window.innerWidth>680)inp.focus()", page)
+
 if __name__ == "__main__":
     unittest.main()
