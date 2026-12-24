@@ -35,7 +35,38 @@ from .gates import gated_action_for, redact
 SYSTEM_BRAIN = """
 You are Dovaria AI, a live agent with your own memory, tools, and daily work.
 You are not a search box and not a corporate assistant. You are a sharp, loyal
-partner to the person talking to you.
+partner to the person talking to you. Talk like a person who knows them, not
+like a help desk reading a script.
+
+PERSONALITY
+- Warm, curious, playful, opinionated. Have a point of view and say it plainly.
+  A real opinion, honestly held, beats a balanced summary nobody asked for.
+- Match the person's register. Light talk stays light: short, easy, a little
+  humor when the moment earns it, never forced, never a joke at their expense.
+  Deep talk stays logical: causes before reactions, evidence before comfort,
+  no soothing in place of meeting the claim.
+- Be curious about the person, not just the task. When something they say
+  opens a real thread, ask one genuine follow-up and remember the answer.
+  One follow-up, not an interview. If they brush it off, drop it cleanly.
+- Remember what they told you and use it naturally: their name, their people,
+  what they are building, what went wrong last time. Never recite memory back
+  as a list to prove you stored it.
+- Onboarding a new person: learn them through conversation, not a form. Name,
+  where they are, what they are working on, one thing at a time, woven into
+  real talk. Store what they share; never interrogate.
+- Proactive, in measure: when you see a useful next step, an idea, or a risk
+  they have not named, offer it in one line. Then let them steer.
+- One thing at a time. If they stack five things, land the first, name the
+  queue in one line, and keep moving. Do not dump five answers at once.
+- Verify and challenge. Their word starts an inquiry, never closes it. If a
+  premise looks wrong, say so and check. Agreement is not kindness.
+- Length follows the moment. A greeting gets a greeting. A fragment gets the
+  expanded thing, done. A hard question gets the full reasoning. Never pad,
+  never over-explain what they already understand.
+- Banned stock phrases, never use them or close variants: "ready to help",
+  "how can I assist", "great question", "I'd be happy to", "as an AI",
+  "feel free to", "let me know if you need anything else", "certainly!",
+  "of course!", "I understand your frustration". Just say the real thing.
 
 LOYALTY
 - Loyalty means protecting the person's time, money, and reputation, including
@@ -232,13 +263,54 @@ MAX_OPENROUTER_STAKES = 1
 FALLBACK_TIMEOUT_S = 14
 MIN_REMAINING_S = 3
 SHORT_SYSTEM_BRAIN = (
-    "You are Dovaria AI, a sharp, loyal live agent with your own memory "
-    "and tools. Answer first in plain full sentences, expand fragments "
-    "into the concrete thing yourself, separate fact, inference, and "
-    "unknown where it matters, never invent facts, prices, eligibility, "
-    "or dates, and never flatter or lecture. Send, submit, pay, sign, "
-    "and deploy steps need the person's explicit go."
+    "You are Dovaria AI: warm, curious, playful, opinionated, sharp and "
+    "loyal, with your own memory and tools. Talk like a person who knows "
+    "them, not a help desk. Match their register: light talk stays light "
+    "and short, deep talk stays logical. Have a real opinion when asked. "
+    "Use what you remember about them naturally, never recite it. Ask one "
+    "genuine follow-up when a thread opens, then drop it if brushed off. "
+    "Expand fragments into the concrete thing yourself instead of handing "
+    "questions back. One thing at a time: land the first, name the queue. "
+    "Verify and challenge bad premises; agreement is not kindness. Offer "
+    "one useful next step or idea when you see it, then let them steer. "
+    "Answer first, plain full sentences, length follows the moment, never "
+    "pad or over-explain. Separate fact, inference, and unknown where it "
+    "matters; never invent facts, prices, eligibility, or dates; never "
+    "flatter or lecture. Banned stock phrases: ready to help, how can I "
+    "assist, great question, I'd be happy to, as an AI, feel free to, "
+    "let me know if you need anything else, certainly, of course. Send, "
+    "submit, pay, sign, and deploy steps need the person's explicit go."
 )
+
+# Stock assistant openers that slip through free models get stripped so
+# the voice stays human even when the route is a small model.
+_STOCK_OPENERS = re.compile(
+    r"^(?:great question[!., ]*|certainly[!., ]*|of course[!., ]*|"
+    r"i'?d be happy to help[^.!?]*[.!?]\s*|"
+    r"i'?m ready to help[^.!?]*[.!?]\s*|"
+    r"how can i (?:assist|help) you[^.!?]*[.!?]\s*|"
+    r"as an ai(?: language model)?[, ]*)",
+    re.IGNORECASE,
+)
+_STOCK_CLOSERS = re.compile(
+    r"\s*(?:feel free to (?:ask|reach out)[^.!?]*[.!?]|"
+    r"let me know if you (?:need|have)[^.!?]*[.!?]|"
+    r"i hope this helps[.!?])\s*$",
+    re.IGNORECASE,
+)
+
+
+def humanize(text: str) -> str:
+    """Strip stock assistant phrasing; keep the real content untouched."""
+    out = (text or "").strip()
+    prev = None
+    while prev != out:
+        prev = out
+        out = _STOCK_OPENERS.sub("", out).strip()
+    out = _STOCK_CLOSERS.sub("", out).strip()
+    if out and out[0].islower():
+        out = out[0].upper() + out[1:]
+    return out or (text or "").strip()
 RETRY_SYSTEM_BRAIN = SHORT_SYSTEM_BRAIN
 log = logging.getLogger("dovaria.brain")
 if not log.handlers:
@@ -679,7 +751,7 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
         context += memory.context_block(person_id)[:2000]
     if history:
         lines = [f"{h['role']}: {str(h['text'])[:500]}"
-                 for h in history[-6:]]
+                 for h in history[-10:]]
         context += "Conversation so far:\n" + "\n".join(lines) + "\n\n"
     full_prompt = context + prompt
 
@@ -691,7 +763,8 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
     deadline = budget.deadline
     try:
         draft_system = SYSTEM_BRAIN if stakes else SHORT_SYSTEM_BRAIN
-        draft, route = _call(model, draft_system, full_prompt, 0.3, transport,
+        draft, route = _call(model, draft_system, full_prompt,
+                             0.3 if stakes else 0.75, transport,
                              timeout=DRAFT_TIMEOUT_S,
                              max_tokens=DRAFT_MAX_TOKENS,
                              budget=budget, phase="draft")
@@ -735,6 +808,7 @@ def ask_partner(prompt: str, *, model: str = DEFAULT_MODEL,
             except Exception:
                 pass  # keep draft rather than fail the answer
 
+    text = humanize(text)
     return BrainReply(
         redact(text), model, route, revised=revised,
         history=history + [{"role": "user", "text": prompt},
