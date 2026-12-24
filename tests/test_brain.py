@@ -3,6 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] ))
 
+from dovaria_ai import brain
 from dovaria_ai.brain import ask_partner, needs_critic
 
 
@@ -399,6 +400,25 @@ def test_local_greeting_and_name_no_model():
     d = tempfile.mkdtemp()
     a = DovariaAI(memory=MemoryStore(os.path.join(d, "m.db")),
                   tasks=TaskStore(os.path.join(d, "t.db")))
-    assert "Hello" in a.talk("p1", "hello")["reply"]
+    greet = a.talk("p1", "hello")["reply"]
+    assert "Hey" in greet and "ready to help" not in greet.lower()
     r = a.talk("p1", "I'm dammy")
     assert "Dammy" in r["reply"] and r["route"] == "tool"
+
+
+def test_humanize_strips_stock_assistant_phrases():
+    assert brain.humanize(
+        "Great question! I'm ready to help you with whatever you need "
+        "today. The tower is quiet. Let me know if you need anything else."
+    ) == "The tower is quiet."
+    assert brain.humanize("Certainly! Lagos traffic is a sport.") == \
+        "Lagos traffic is a sport."
+    assert brain.humanize("Honest answer stays.") == "Honest answer stays."
+
+
+def test_personality_in_prompts():
+    for prompt in (brain.SYSTEM_BRAIN, brain.SHORT_SYSTEM_BRAIN):
+        low = prompt.lower()
+        for marker in ("curious", "playful", "opinion", "light talk",
+                       "follow-up", "one thing at a time", "ready to help"):
+            assert marker in low, marker
