@@ -67,3 +67,19 @@ editor and generate, open loops, ideas, activity; every section has
 inline create/act, not "say it in chat".
 
 all10, Dec 23 2026: Dammy directed Ember concept picture, glowing ember before tower, as cover and envelope layer inside. Replaces prior tower image, compressed webp, sections unchanged.
+
+all11, Dec 23 2026: Dammy said screen does not fit iPhone, agent does not
+talk normally, then directed light background. Mobile fit: 16px inputs
+(no iOS zoom), nine nav cells fit 390px with no horizontal scroll,
+composer and main pinned by flex min-height, no keyboard pop on Enter.
+Personality engine: warm curious playful opinionated, light stays light,
+deep stays logical, one follow-up, fragment expansion, one thing at a
+time, verify and challenge, stock assistant phrases banned and stripped.
+Light warm envelope: cream background, dark text, ember picture blended
+light, no dark envelope.
+all11 layout, from Dammy screenshot reference, own identity: hamburger
+circle top left, center animated ember avatar with name pill below,
+call and gift (Ideas) pill top right, blue user bubbles right, dark
+agent bubbles left on light warm background, composer plus Message mic
+send at bottom, bottom pill nav chat feed ideas goals account, rest in
+menu sheet. Search and settings live in menu, no fake buttons.
